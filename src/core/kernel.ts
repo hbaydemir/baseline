@@ -4,6 +4,7 @@ import { num, resolveParams, type Vars } from './expr';
 import { EFFECTS, SHAPES } from './shapes';
 import { find, rotM, mulV, type Bounds, type Doc, type Node } from './doc';
 import { flatten, plainPaths, svgRegions } from './svg';
+import { wrapPoint } from './cylfit';
 import { balloon } from './balloon';
 import { loft } from './loft';
 import { buildSolids, profileOf } from './solids';
@@ -267,6 +268,7 @@ export class Kernel {
             const H = (i: number, j: number) => G.h[Math.max(0, Math.min(G.ny - 1, j)) * G.nx + Math.max(0, Math.min(G.nx - 1, i))];
             m = warp(s.m, Math.min(G.dx, G.dy), v => { const u = Math.max(0, Math.min(G.nx - 1, (v[0] - G.x) / G.dx)), w = Math.max(0, Math.min(G.ny - 1, (v[1] - G.y) / G.dy)), i = Math.floor(u), j = Math.floor(w), a = u - i, b = w - j; v[2] += (H(i, j) * (1 - a) + H(i + 1, j) * a) * (1 - b) + (H(i, j + 1) * (1 - a) + H(i + 1, j + 1) * a) * b; }); break;
           }
+          case 'wrap': { const r = f('r'), em = f('e'); if (!(r > 0)) throw new Error('Sarma yarıçapı geçersiz'); m = warp(s.m, Math.max(0.2, r * 0.03), v => wrapPoint(v, r, em)); break; }
           default: throw new Error(`Bilinmeyen efekt: ${e.type}`);
         }
         return { color: s.color, m };

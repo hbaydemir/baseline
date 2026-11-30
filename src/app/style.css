@@ -509,3 +509,4 @@ dialog.big:has(.tm){width:min(1180px,96vw)}
 [data-theme=dark] .ifield{background:#15181c;border-color:#2c333c}[data-theme=dark] .ifield:hover{border-color:#3a434d}[data-theme=dark] .ifield .lbl,[data-theme=dark] .ifield>svg,[data-theme=dark] .ifield .ax{color:#8b97a3}
 :is(.vec-side,aside.right,dialog,.vpop,.vec-layers) .ifield input{flex:1 1 0;width:0}.ifield{min-width:0}
 .step-row{grid-template-columns:1fr 1fr}.step-row .ifield:first-child{grid-column:1/-1}
+.banner .surf-seg{margin:0;flex:none}.banner .surf-seg button{padding:4px 10px}.banner .surf-ang{margin:0;width:84px;flex:none}

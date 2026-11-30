@@ -104,5 +104,6 @@ export const EFFECTS: Record<string, Effect> = {
   array: { label: 'Dizi (çoğalt)', hint: 'Sıra, ızgara ya da daire etrafında kopyalar', fields: [sel('mode', 'Dizilim', [['line', 'Sıra (X)'], ['grid', 'Izgara (X × Y)'], ['circle', 'Daire']]), i('count', 'Adet (X / daire)', 4, 2, 200), i('rows', 'Satır (Y)', 2, 1, 100), n('dx', 'Aralık X (mm)', 25, -2000, 2000), n('dy', 'Aralık Y (mm)', 25, -2000, 2000), n('radius', 'Daire yarıçapı', 30, 0, 2000), sel('turn', 'Daireye dönsün', [['yes', 'Evet'], ['no', 'Hayır']])] },
   mirror: { label: 'Aynala', hint: 'Yansıtır; istersen aslı da kalır', fields: [sel('axis', 'Eksen', [['x', 'X (sol–sağ)'], ['y', 'Y (ön–arka)'], ['z', 'Z (alt–üst)']]), sel('keep', 'Aslı', [['both', 'Kalsın (simetrik çift)'], ['flip', 'Kalmasın (yalnız ayna)']])] },
   hollow: { label: 'İçini boşalt', hint: 'Et kalınlığı bırakıp içini oyar (yaklaşık)', fields: [n('t', 'Et kalınlığı (mm)', 1.6, 0.4, 50), sel('open', 'Üstü', [['closed', 'Kapalı'], ['open', 'Açık (kap gibi)']])] },
+  wrap: { label: 'Silindire sar', hint: 'Düz çizimi silindir yüzeyinin etrafına sarar', hidden: true, fields: [n('r', 'Yarıçap', 10, 0.1, 100000), n('e', 'Gömme', 0.2, 0, 1000)] },
   conform: { label: 'Yüzeye oturt', hint: 'Seçilen eğri yüzeye uydurur', hidden: true, fields: [{ key: 'grid', label: 'Yüzey', kind: 'data', def: '' }] },
 };

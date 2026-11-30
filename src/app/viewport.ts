@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { triColor, type Built, type Part } from '../core/kernel';
-import { flood } from '../core/paint';
+import { flood, triNormal } from '../core/paint';
+import { fitCylinder } from '../core/cylfit';
 
 export type Tool = 'translate' | 'rotate' | 'scale';
 export type Mode = 'edit' | 'surface' | 'paint' | 'measure';
@@ -11,7 +12,8 @@ interface Measure { a: MPoint; b: MPoint | null; el: HTMLDivElement }
 export interface Moved { id: string; pos: number[]; rot: number[]; scale: number[] }
 export interface PaintHit { id: string; pts: number[][]; n: number[]; r: number }
 /** Seçilen yüzey: düzlem tabanı (dünya), yüzey sınırı (düzlem koordinatında mm, y aşağı) ve düz olup olmadığı. */
-export interface Surface { id: string; origin: number[]; x: number[]; y: number[]; n: number[]; outline: string; flat: boolean }
+/** wrap: silindir yüzeyi; çizim açılmış dikdörtgende yapılır ve kaydedilince etrafına sarılır (x: yay boyu, y: eksen). */
+export interface Surface { id: string; origin: number[]; x: number[]; y: number[]; n: number[]; outline: string; flat: boolean; wrap?: { r: number; arc: number; full: boolean } }
 const DEG = 180 / Math.PI, AX = ['x', 'y', 'z'] as const, COL = ['#e5484d', '#30a46c', '#1677ff'];
 const v3 = (a: ArrayLike<number>) => new THREE.Vector3(a[0], a[1], a[2]);
 const geoCache = new WeakMap<Part, THREE.BufferGeometry>();
@@ -296,7 +298,7 @@ export class Viewport {
       this.dirty = true; return;
     }
     if (e.button !== 0) return;
-    if (this.mode === 'surface') { const h = this.hitObj(e); if (h) { this.orbit.enabled = false; this.surface(h); } return; }
+    if (this.mode === 'surface') { const h = this.hitObj(e); if (h) { this.orbit.enabled = false; if (e.shiftKey) this.togglePick(h); else this.surface(h); } return; }
     if (this.mode === 'paint') {
       const h = this.hitObj(e); if (!h) return;
       this.orbit.enabled = false; this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -314,7 +316,7 @@ export class Viewport {
   private rdown: [number, number] | null = null;
   private ctxHit: THREE.Intersection | null = null;
   /** Sağ tıklanan yüze çiz. */
-  surfaceAtMenu() { const h = this.ctxHit; this.ctxHit = null; if (h) this.surface(h); }
+  surfaceAtMenu(sel?: 'smooth' | 'facet') { const h = this.ctxHit; this.ctxHit = null; if (!h) return; const keep = this.surfSel; if (sel) this.surfSel = sel; try { this.surface(h); } finally { this.surfSel = keep; } }
   hasMenuFace() { return !!this.ctxHit; }
   private mark(p: THREE.Vector3) {
     const r = this.brush || 1, m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: '#1677ff', transparent: true, opacity: 0.35, depthWrite: false }));
@@ -400,41 +402,93 @@ export class Viewport {
   }
 
   // --- yüzey ---
-  /** Tıklanan üçgenin yüzeyi: aynı düzlemdeki komşular; az çıkarsa eğri yüzey. */
+  /** Yüzey seçimi: 'smooth' keskin kenara (surfAngle) kadar bütün düzgün yüzey, 'facet' yalnız tek düz parça. */
+  surfSel: 'smooth' | 'facet' = 'smooth'; surfAngle = 30;
+  /** Shift + tık ile biriktirilen yüzler (aynı nesnede); sayı değişince bildirilir. */
+  private picks: { mesh: THREE.Mesh; tris: Set<number>; obj: THREE.Mesh }[] = [];
+  onPicks?: (n: number) => void;
+  private triN(p: Part, i: number) { return triNormal(p.positions, p.indices[i * 3], p.indices[i * 3 + 1], p.indices[i * 3 + 2]); }
+  /** Tıklanan üçgenin yüzeyi. */
   private region(p: Part, t: number) {
+    if (this.surfSel === 'smooth') {
+      const tris = flood(p.positions, p.indices, t, Math.cos(this.surfAngle / DEG)), n0 = this.triN(p, t), c1 = Math.cos(1 / DEG);
+      return { tris, flat: tris.every(i => { const n = this.triN(p, i); return n[0] * n0[0] + n[1] * n0[1] + n[2] * n0[2] >= c1; }) };
+    }
     let tris = flood(p.positions, p.indices, t, Math.cos(1 / DEG), Math.cos(1 / DEG)), flat = true;
     const area = (ts: number[]) => ts.reduce((s, i) => { const a = v3(p.positions.subarray(p.indices[i * 3] * 3)), b = v3(p.positions.subarray(p.indices[i * 3 + 1] * 3)), c = v3(p.positions.subarray(p.indices[i * 3 + 2] * 3)); return s + b.sub(a).cross(c.sub(a)).length() / 2; }, 0);
     if (tris.length < 3 && area(tris) < 30) { tris = flood(p.positions, p.indices, t, Math.cos(25 / DEG), Math.cos(70 / DEG)); flat = false; }
     return { tris, flat };
   }
   private hl: { mesh: THREE.Mesh; tris: Set<number>; obj: THREE.Mesh } | null = null;
+  /** Üçgen kümesinden yarı saydam vurgu ağı. */
+  private overlay(m: THREE.Mesh, tris: number[], color: string, opacity: number) {
+    const p = m.userData.part as Part, pos = new Float32Array(tris.length * 9);
+    tris.forEach((t, i) => { for (let q = 0; q < 3; q++) pos.set(p.positions.subarray(p.indices[t * 3 + q] * 3, p.indices[t * 3 + q] * 3 + 3), i * 9 + q * 3); });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const obj = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false, side: THREE.DoubleSide }));
+    obj.raycast = () => {}; m.parent!.add(obj); return obj;
+  }
   /** Yüzeye çizde imlecin altındaki yüzeyi vurgula. */
   private highlight(e: PointerEvent | null, onlySel = false) {
     const h0 = e && this.hitObj(e), h = h0 && (!onlySel || this.sel.includes(h0.object.userData.id)) ? h0 : null, m = h?.object as THREE.Mesh | undefined;
     if (!h || !m || h.faceIndex == null) { if (this.hl) { this.hl.obj.removeFromParent(); this.hl.obj.geometry.dispose(); this.hl = null; this.dirty = true; } return; }
     if (this.hl && this.hl.mesh === m && this.hl.tris.has(h.faceIndex)) return;
     if (this.hl) { this.hl.obj.removeFromParent(); this.hl.obj.geometry.dispose(); }
-    const p = m.userData.part as Part, { tris } = this.region(p, h.faceIndex), pos = new Float32Array(tris.length * 9);
-    tris.forEach((t, i) => { for (let q = 0; q < 3; q++) pos.set(p.positions.subarray(p.indices[t * 3 + q] * 3, p.indices[t * 3 + q] * 3 + 3), i * 9 + q * 3); });
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const obj = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#ffb020', transparent: true, opacity: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false, side: THREE.DoubleSide }));
-    obj.raycast = () => {}; m.parent!.add(obj);
-    this.hl = { mesh: m, tris: new Set(tris), obj }; this.dirty = true;
+    const { tris } = this.region(m.userData.part as Part, h.faceIndex);
+    this.hl = { mesh: m, tris: new Set(tris), obj: this.overlay(m, tris, '#ffb020', 0.6) }; this.dirty = true;
   }
-  private surface(h: THREE.Intersection) {
-    const m = h.object as THREE.Mesh, p = m.userData.part as Part, t = h.faceIndex!;
-    const { tris, flat } = this.region(p, t);
+  /** Shift + tık: yüzü seçime ekle ya da çıkar (aynı nesnede). */
+  private togglePick(h: THREE.Intersection) {
+    const m = h.object as THREE.Mesh, t = h.faceIndex!; if (t == null) return;
+    const had = this.picks.findIndex(q => q.mesh === m && q.tris.has(t));
+    if (had >= 0) { const [q] = this.picks.splice(had, 1); q.obj.removeFromParent(); q.obj.geometry.dispose(); }
+    else {
+      if (this.picks.length && this.picks[0].mesh !== m) this.clearPicks();
+      const { tris } = this.region(m.userData.part as Part, t); this.picks.push({ mesh: m, tris: new Set(tris), obj: this.overlay(m, tris, '#2f80ff', 0.7) });
+    }
+    this.dirty = true; this.onPicks?.(this.picks.length);
+  }
+  clearPicks() { for (const q of this.picks) { q.obj.removeFromParent(); q.obj.geometry.dispose(); } const had = this.picks.length; this.picks = []; this.dirty = true; if (had) this.onPicks?.(0); }
+  /** Biriktirilen yüzlere çiz (bantdaki düğme). */
+  surfacePicks() { const q = this.picks[0]; if (!q) return; const t = q.tris.values().next().value as number; this.surfaceTris(q.mesh, t, null); }
+  private surface(h: THREE.Intersection) { this.surfaceTris(h.object as THREE.Mesh, h.faceIndex!, h.point); }
+  private surfaceTris(m: THREE.Mesh, t: number, hitPt: THREE.Vector3 | null) {
+    const p = m.userData.part as Part;
+    let { tris, flat } = this.region(p, t);
+    const extra = this.picks.filter(q => q.mesh === m);
+    if (extra.length) { const all = new Set(this.picks.some(q => q.mesh === m && q.tris.has(t)) || !hitPt ? [] : tris); for (const q of extra) for (const i of q.tris) all.add(i); tris = [...all]; }
+    this.clearPicks();
     m.updateMatrixWorld(true);
     const W = (i: number) => v3(p.positions.subarray(i * 3, i * 3 + 3)).applyMatrix4(m.matrixWorld);
-    const n = h.face!.normal.clone().transformDirection(m.matrixWorld).normalize();
+    const nt = (i: number) => v3(this.triN(p, i)).transformDirection(m.matrixWorld).normalize();
+    const n0 = nt(tris.includes(t) ? t : tris[0]);
+    if (extra.length) flat = tris.every(i => nt(i).dot(n0) >= Math.cos(1 / DEG));
+    const pt = hitPt ?? W(p.indices[tris[0] * 3]);
+    // silindir: etrafına sar (açılmış dikdörtgen)
+    if (!flat) {
+      const cyl = fitCylinder(tris.map(i => { const [a, b, c] = [0, 1, 2].map(q => W(p.indices[i * 3 + q]).toArray() as [number, number, number]); return { a, b, c }; }));
+      if (cyl) {
+        const A = v3(cyl.axis), C = v3(cyl.center), E1 = v3(cyl.e1), E2 = v3(cyl.e2), rel = pt.clone().sub(C);
+        const ac = cyl.full ? Math.atan2(rel.dot(E2), rel.dot(E1)) : cyl.a0 + cyl.arc / 2, R = E1.clone().multiplyScalar(Math.cos(ac)).addScaledVector(E2, Math.sin(ac));
+        const zm = (cyl.z0 + cyl.z1) / 2, origin = C.clone().addScaledVector(A, zm).addScaledVector(R, cyl.r), x = A.clone().cross(R).normalize();
+        const w = cyl.arc * cyl.r / 2, hh = (cyl.z1 - cyl.z0) / 2, c4 = [[-w, -hh], [w, -hh], [w, hh], [-w, hh]];
+        const outline = c4.map((q, i) => { const r2 = c4[(i + 1) % 4]; return `M${f3(q[0])} ${f3(q[1])}L${f3(r2[0])} ${f3(r2[1])}`; }).join('');
+        this.cb.surface({ id: m.userData.id, origin: origin.toArray(), x: x.toArray(), y: A.toArray(), n: R.toArray(), outline, flat: false, wrap: { r: cyl.r, arc: cyl.arc, full: cyl.full } });
+        return;
+      }
+      // silindir değil (küre gibi): yansıtma yalnız tıklanan yöne bakan kısımda düzgün olur
+      if (this.surfSel === 'smooth') { const lim = tris.filter(i => nt(i).dot(n0) > Math.cos(75 / DEG)); if (lim.length) tris = lim; }
+    }
+    const n = n0;
     const x = Math.abs(n.z) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1).cross(n).normalize(), y = n.clone().cross(x);
     // sınır kenarları: bir kez kullanılanlar
     const key = (a: THREE.Vector3) => `${Math.round(a.x * 1e3)},${Math.round(a.y * 1e3)},${Math.round(a.z * 1e3)}`, edges = new Map<string, [THREE.Vector3, THREE.Vector3]>();
     for (const i of tris) for (let q = 0; q < 3; q++) { const a = W(p.indices[i * 3 + q]), b = W(p.indices[i * 3 + (q + 1) % 3]), ka = key(a), kb = key(b); if (edges.has(`${kb}|${ka}`)) edges.delete(`${kb}|${ka}`); else edges.set(`${ka}|${kb}`, [a, b]); }
     const ptsAll = [...edges.values()].flat(), u = (a: THREE.Vector3) => a.dot(x), v = (a: THREE.Vector3) => a.dot(y);
+    if (!ptsAll.length) return;
     const lo = [Math.min(...ptsAll.map(u)), Math.min(...ptsAll.map(v))], hi = [Math.max(...ptsAll.map(u)), Math.max(...ptsAll.map(v))];
-    const c2 = flat ? [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2] : [u(h.point), v(h.point)];
-    const origin = x.clone().multiplyScalar(c2[0]).add(y.clone().multiplyScalar(c2[1])).add(n.clone().multiplyScalar(h.point.dot(n)));
+    const c2 = flat ? [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2] : [u(pt), v(pt)];
+    const origin = x.clone().multiplyScalar(c2[0]).add(y.clone().multiplyScalar(c2[1])).add(n.clone().multiplyScalar(pt.dot(n)));
     const outline = [...edges.values()].map(([a, b]) => `M${f3(u(a) - c2[0])} ${f3(-(v(a) - c2[1]))}L${f3(u(b) - c2[0])} ${f3(-(v(b) - c2[1]))}`).join('');
     this.cb.surface({ id: m.userData.id, origin: origin.toArray(), x: x.toArray(), y: y.toArray(), n: n.toArray(), outline, flat });
   }
@@ -444,7 +498,7 @@ export class Viewport {
     const O = v3(s.origin), X = v3(s.x), Y = v3(s.y), N = v3(s.n), ray = new THREE.Raycaster(), meshes = o.children.filter(c => c.userData.part && !c.userData.hole);
     return pts.map(([a, b]) => { const from = O.clone().addScaledVector(X, a).addScaledVector(Y, b).addScaledVector(N, 500); ray.set(from, N.clone().negate()); const h = ray.intersectObjects(meshes, false)[0]; return h ? h.point.clone().sub(O).dot(N) : NaN; });
   }
-  setMode(m: Mode) { if (m !== 'measure') this.clearMeasures(); if (m !== 'surface') this.highlight(null); this.mode = m; this.cursor.visible = false; this.marks.clear(); this.renderer.domElement.style.cursor = m === 'edit' ? '' : 'crosshair'; this.dirty = true; }
+  setMode(m: Mode) { if (m !== 'measure') this.clearMeasures(); if (m !== 'surface') { this.highlight(null); if (this.picks.length) this.clearPicks(); } this.mode = m; this.cursor.visible = false; this.marks.clear(); this.renderer.domElement.style.cursor = m === 'edit' ? '' : 'crosshair'; this.dirty = true; }
 }
 const at = (m: THREE.Object3D, p: THREE.Vector3) => { m.position.copy(p); return m; };
 const f1 = (x: number) => (Math.round(x * 10) / 10).toString(), f3 = (x: number) => (Math.round(x * 1000) / 1000).toString();

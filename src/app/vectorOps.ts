@@ -85,14 +85,16 @@ export function layoutText(k: GlyphSource, t: V.TextMeta): TextLayout & { subFil
     for (const cr of carets) { const { p, a } = along(pts, off + cr.x); cr.x = p[0] + Math.sin(a) * dd; cr.y = p[1] - Math.cos(a) * dd; cr.a = a; }
     return { subs, carets, h: t.size / 0.62 * 0.9, subFill, lineH };
   }
-  const r = (t.rot ?? 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), f = (x: number, yy: number): P => [t.x + x * c - yy * s, t.y + x * s + yy * c];
+  const M = textMat(t), f = (x: number, yy: number): P => [t.x + M[0] * x + M[1] * yy, t.y + M[2] * x + M[3] * yy], r = Math.atan2(M[2], M[0]);
   for (const g of placed) for (const sub of glyphSubs(g.i)) { subs.push(move(sub, (x, yy) => f(x + g.x, yy + g.y))); subFill.push(cs[g.i]?.fill ?? null); }
   for (const cr of carets) { const [x, yy] = f(cr.x, cr.y); cr.x = x; cr.y = yy; cr.a = r; }
   return { subs, carets, h: t.size / 0.62 * 0.9, subFill, lineH };
 }
+/** Yazının yerelden dünyaya doğrusal matrisi: tm · dönüş. */
+export function textMat(t: V.TextMeta): V.M2 { const r = (t.rot ?? 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), R: V.M2 = [c, -s, s, c]; return t.tm ? V.mulM(t.tm, R) : R; }
 /** Paragraf kutusunun köşeleri (dönüşle). */
 export function textBox(t: V.TextMeta, h: number): P[] {
-  const w = t.box?.w ?? 0, r = (t.rot ?? 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), f = (x: number, y: number): P => [t.x + x * c - y * s, t.y + x * s + y * c];
+  const w = t.box?.w ?? 0, M = textMat(t), f = (x: number, y: number): P => [t.x + M[0] * x + M[1] * y, t.y + M[2] * x + M[3] * y];
   return [f(0, 0), f(w, 0), f(w, h), f(0, h)];
 }
 /** Metin değişince harf stillerini kaydır: eklenen harfler soldakinin stilini alır. */

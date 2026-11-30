@@ -1,5 +1,5 @@
 // 2B vektör düzenleyici (CorelDRAW alışkanlıklarıyla): yüzeye çiz, vektörde düzenle, kilit yerleri ve serbest vektör çizimi.
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent as PE, type ReactElement, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent as PE, type ReactElement, type ReactNode } from 'react';
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Layers3, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignHorizontalDistributeEnd, AlignHorizontalDistributeStart, AlignHorizontalSpaceAround, AlignVerticalDistributeEnd, AlignVerticalDistributeStart, AlignVerticalSpaceAround, File, MousePointerClick, SquareDashed, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter,
   ALargeSmall, ArrowLeftRight, Link2, Link2Off, MoveHorizontal, MoveVertical, Scaling, TextCursorInput,
@@ -151,6 +151,8 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
   const [traceOpt, setTraceOpt] = useState<O.TraceOpts>({ colors: 4, width: 60, detail: 0.5, removeBg: true, smooth: true });
   const [rename, setRename] = useState<number | null>(null);
   const [tab, setTab] = useState<'rot' | 'scale' | 'skew'>('rot');
+  const [whLock, setWhLock] = useState(() => { try { return localStorage.getItem('vec.whLock') !== '0'; } catch { return true; } });
+  const toggleWh = () => setWhLock(v => { try { localStorage.setItem('vec.whLock', v ? '0' : '1'); } catch { /* */ } return !v; });
   const [tf, setTf] = useState({ rot: 90, sx: 100, sy: 100, kx: 0, ky: 0, copies: 0, lockS: true });
   const [step, setStep] = useState({ n: 3, dx: 10, dy: 0 });
   const [blendN, setBlendN] = useState(5);
@@ -281,10 +283,10 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
   // --- dönüşümler (Ctrl+R ile tekrarlanabilir) ---
   const ops: Record<string, (...a: never[]) => void> = {};
   const rotate = (deg: number) => { if (!sb) return; const c = rc ?? [(sb.x0 + sb.x1) / 2, (sb.y0 + sb.y1) / 2]; applyTo(sel, x => V.rotateItem(x, deg, c[0], c[1])); };
-  const mirror = (h: boolean) => { if (!sb) return; applyTo(sel, x => ({ ...V.mapItem(x, (a, b) => h ? [sb.x0 + sb.x1 - a, b] : [a, sb.y0 + sb.y1 - b]), text: undefined })); };
+  const mirror = (h: boolean) => { if (!sb) return; applyTo(sel, x => V.linearItem(x, h ? [-1, 0, 0, 1] : [1, 0, 0, -1], (sb.x0 + sb.x1) / 2, (sb.y0 + sb.y1) / 2)); };
   const nudge = (dx: number, dy: number) => applyTo(sel, x => V.mapItem(x, (a, b) => [a + dx, b + dy]));
-  const scaleSel = (sx: number, sy: number) => { if (!sb) return; const cx = (sb.x0 + sb.x1) / 2, cy = (sb.y0 + sb.y1) / 2, uni = Math.abs(sx - sy) < 1e-9; applyTo(sel, x => { const m = V.mapItem(x, (a, b) => [cx + (a - cx) * sx, cy + (b - cy) * sy], Math.sqrt(Math.abs(sx * sy))); return uni ? m : { ...m, text: undefined }; }); };
-  const skewSel = (kx: number, ky: number) => { if (!sb) return; const cx = (sb.x0 + sb.x1) / 2, cy = (sb.y0 + sb.y1) / 2, tx = Math.tan(kx * Math.PI / 180), ty = Math.tan(ky * Math.PI / 180); applyTo(sel, x => ({ ...V.mapItem(x, (a, b) => [a + (b - cy) * tx, b + (a - cx) * ty]), text: undefined })); };
+  const scaleSel = (sx: number, sy: number) => { if (!sb) return; const cx = (sb.x0 + sb.x1) / 2, cy = (sb.y0 + sb.y1) / 2, uni = Math.abs(sx - sy) < 1e-9; applyTo(sel, x => uni ? V.mapItem(x, (a, b) => [cx + (a - cx) * sx, cy + (b - cy) * sy], Math.abs(sx)) : V.linearItem(x, [sx, 0, 0, sy], cx, cy)); };
+  const skewSel = (kx: number, ky: number) => { if (!sb) return; const cx = (sb.x0 + sb.x1) / 2, cy = (sb.y0 + sb.y1) / 2, tx = Math.tan(kx * Math.PI / 180), ty = Math.tan(ky * Math.PI / 180); applyTo(sel, x => V.linearItem(x, [1, tx, ty, 1], cx, cy)); };
   Object.assign(ops, { rotate, mirror, nudge, scaleSel, skewSel, stepRepeat: (n: number, dx: number, dy: number) => stepRepeat(n, dx, dy), transformCopies: (k: string) => transformApply(k) });
   const act = (name: string, ...args: unknown[]) => { last.current = [name, args]; (ops[name] as (...a: unknown[]) => void)(...args); };
   /** Kopyalar: kimlikler, grup ve kap bağları yeniden kurulur. */
@@ -306,8 +308,8 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
     const one = (list: V.Item[]): V.Item[] => {
       const b = V.bounds(list)!, cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
       if (kind === 'rot') return list.map(x => V.rotateItem(x, tf.rot, cx, cy));
-      if (kind === 'scale') { const sx = tf.sx / 100, sy = (tf.lockS ? tf.sx : tf.sy) / 100; return list.map(x => { const m = V.mapItem(x, (a, q) => [cx + (a - cx) * sx, cy + (q - cy) * sy], Math.sqrt(Math.abs(sx * sy))); return sx === sy ? m : { ...m, text: undefined }; }); }
-      const tx = Math.tan(tf.kx * Math.PI / 180), ty = Math.tan(tf.ky * Math.PI / 180); return list.map(x => ({ ...V.mapItem(x, (a, q) => [a + (q - cy) * tx, q + (a - cx) * ty]), text: undefined }));
+      if (kind === 'scale') { const sx = tf.sx / 100, sy = (tf.lockS ? tf.sx : tf.sy) / 100; return list.map(x => sx === sy ? V.mapItem(x, (a, q) => [cx + (a - cx) * sx, cy + (q - cy) * sy], Math.abs(sx)) : V.linearItem(x, [sx, 0, 0, sy], cx, cy)); }
+      const tx = Math.tan(tf.kx * Math.PI / 180), ty = Math.tan(tf.ky * Math.PI / 180); return list.map(x => V.linearItem(x, [1, tx, ty, 1], cx, cy));
     };
     if (!tf.copies) { const r = one(base), m = new Map(r.map(x => [x.id, x])); setItems(a => a.map(x => m.get(x.id) ?? x)); return; }
     const all: V.Item[] = []; let cur = base; for (let k = 0; k < tf.copies; k++) { cur = one(cloneItems(cur)); all.push(...cur); }
@@ -714,25 +716,25 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
     const base = itemsRef.current, [x0, y0] = at(e), cx = (sb.x0 + sb.x1) / 2, cy = (sb.y0 + sb.y1) / 2, c = rc ?? [cx, cy]; let first = true;
     const hx = ix < 0 ? sb.x0 : ix > 0 ? sb.x1 : cx, hy = iy < 0 ? sb.y0 : iy > 0 ? sb.y1 : cy, Ts = kind === 'scale' ? snapTargets(sel) : null;
     if (kind === 'center') { drag.current = (x, y) => setRc([x, y]); return; }
-    const para = kind === 'scale' && ix && !iy && sel.length === 1 ? base.find(q => q.id === sel[0] && q.text?.box && !q.text.rot) : undefined;
+    const para = kind === 'scale' && ix && !iy && sel.length === 1 ? base.find(q => q.id === sel[0] && q.text?.box && !q.text.rot && !q.text.tm) : undefined;
     if (para) { const t0 = para.text!; drag.current = x => { const w = ix > 0 ? Math.max(2, x - t0.x) : Math.max(2, t0.x + t0.box!.w - x), nx = ix > 0 ? t0.x : t0.x + t0.box!.w - w; setItems(base.map(q => q.id === para.id ? relayout(q, { box: { w }, x: nx }) : q), first); first = false; }; return; }
     drag.current = (x0p, y0p, ev) => {
       const [x, y] = Ts ? snapPt(x0p + (hx - x0), y0p + (hy - y0), Ts, ev).map((v, q) => v - (q ? hy - y0 : hx - x0)) as P : [x0p, y0p];
-      let f: (a: number, b: number) => P, k = 1, keep = true;
+      let f: (a: number, b: number) => P, k = 1, keep = true, lin: [V.M2, number, number] | null = null;
       if (kind === 'rot') {
         let r = Math.atan2(y - c[1], x - c[0]) - Math.atan2(y0 - c[1], x0 - c[0]); if (ev.ctrlKey) r = Math.round(r / (Math.PI / 12)) * Math.PI / 12;
         const deg = r * 180 / Math.PI; setItems(base.map(q => sel.includes(q.id) ? V.rotateItem(q, deg, c[0], c[1]) : q), first); first = false; return;
       } else if (kind === 'skew') {
         keep = false;
-        if (iy) { const ay = iy < 0 ? sb.y1 : sb.y0, t = (x - x0) / ((hy - ay) || 1); f = (a, b) => [a + (b - ay) * t, b]; }
-        else { const ax = ix < 0 ? sb.x1 : sb.x0, t = (y - y0) / ((hx - ax) || 1); f = (a, b) => [a, b + (a - ax) * t]; }
+        if (iy) { const ay = iy < 0 ? sb.y1 : sb.y0, t = (x - x0) / ((hy - ay) || 1); f = (a, b) => [a + (b - ay) * t, b]; lin = [[1, t, 0, 1], cx, ay]; }
+        else { const ax = ix < 0 ? sb.x1 : sb.x0, t = (y - y0) / ((hx - ax) || 1); f = (a, b) => [a, b + (a - ax) * t]; lin = [[1, 0, t, 1], ax, cy]; }
       } else {
         const ax = ev.shiftKey ? cx : ix < 0 ? sb.x1 : ix > 0 ? sb.x0 : cx, ay = ev.shiftKey ? cy : iy < 0 ? sb.y1 : iy > 0 ? sb.y0 : cy;
         let sx = ix ? (x - ax) / ((hx - ax) || 1) : 1, sy = iy ? (y - ay) / ((hy - ay) || 1) : 1;
         if (ix && iy && !ev.ctrlKey) { const d = ((x - ax) * (hx - ax) + (y - ay) * (hy - ay)) / (((hx - ax) ** 2 + (hy - ay) ** 2) || 1); sx = sy = d; }
-        keep = Math.abs(sx - sy) < 1e-9 && sx > 0; k = Math.sqrt(Math.abs(sx * sy)); f = (a, b) => [ax + (a - ax) * sx, ay + (b - ay) * sy];
+        keep = Math.abs(sx - sy) < 1e-9 && sx > 0; k = Math.sqrt(Math.abs(sx * sy)); f = (a, b) => [ax + (a - ax) * sx, ay + (b - ay) * sy]; if (!keep) lin = [[sx, 0, 0, sy], ax, ay];
       }
-      setItems(base.map(q => { if (!sel.includes(q.id)) return q; const m = V.mapItem(q, f, k); return keep ? m : { ...m, text: undefined }; }), first); first = false;
+      setItems(base.map(q => { if (!sel.includes(q.id)) return q; return keep || !lin ? V.mapItem(q, f, k) : V.linearItem(q, lin[0], lin[1], lin[2]); }), first); first = false;
     };
   };
   const nodeDown = (n: Sel, part: 'p' | 'i' | 'o', e: PE) => {
@@ -897,13 +899,13 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
   /** Şekil aracında yazı (Corel): her harfin solunda düğüm (sürükle: harfi kaydır), sağ altta harf aralığı, sol altta satır aralığı tutamacı. */
   const textHandles = (it: V.Item) => {
     const t = it.text!, L = O.layoutText(kernel, t), b = V.bounds([it]); if (!b) return null;
-    const rr = (t.rot ?? 0) * Math.PI / 180, c = Math.cos(rr), sn = Math.sin(rr), loc = (dx: number, dy: number): P => [dx * c + dy * sn, -dx * sn + dy * c];
+    const M = O.textMat(t), det = (M[0] * M[3] - M[1] * M[2]) || 1, loc = (dx: number, dy: number): P => [(M[3] * dx - M[1] * dy) / det, (-M[2] * dx + M[0] * dy) / det];
     const chars = [...t.value], lines = t.value.split('\n'), longest = Math.max(1, ...lines.map(l => [...l].length)), lineAdv = t.size / 0.62 * 1.15;
     const drag2 = (e: PE, f: (du: number, dv: number) => V.Item) => { e.stopPropagation(); (e.target as Element).setPointerCapture?.(e.pointerId); const [x0, y0] = at(e), base = itemsRef.current; let first = true; drag.current = (x, y) => { const [du, dv] = loc(x - x0, y - y0), n = f(du, dv); setItems(base.map(q => q.id === it.id ? n : q), first); first = false; }; };
     const ls0 = t.ls ?? 0, lh0 = t.lh ?? 1, k = r * 1.1;
     const hx = b.x1 + 3 * px, hy = b.y1 + 3 * px, vx = b.x0 - 3 * px, vy = b.y1 + 3 * px;
     return <g key={'th' + it.id} className="txt-handles">
-      {chars.map((ch, i) => { if (ch === '\n' || ch === ' ') return null; const cr = L.carets[i], o = t.cs?.[i], [ox, oy] = [(o?.dx ?? 0) * c - (o?.dy ?? 0) * sn, (o?.dx ?? 0) * sn + (o?.dy ?? 0) * c], on = txtSel.includes(i);
+      {chars.map((ch, i) => { if (ch === '\n' || ch === ' ') return null; const cr = L.carets[i], o = t.cs?.[i], [ox, oy] = [M[0] * (o?.dx ?? 0) + M[1] * (o?.dy ?? 0), M[2] * (o?.dx ?? 0) + M[3] * (o?.dy ?? 0)], on = txtSel.includes(i);
         return <rect key={i} className={'tnode' + (on ? ' on' : '') + (o?.dx || o?.dy ? ' moved' : '')} x={cr.x + ox - r * 0.7} y={cr.y + oy - r * 0.7} width={r * 1.4} height={r * 1.4} strokeWidth={px}
           onPointerDown={e => { const set = e.shiftKey ? (on ? txtSel.filter(q => q !== i) : [...txtSel, i]) : on ? txtSel : [i]; setTxtSel(set); const n = chars.length, cs0 = Array.from({ length: n }, (_, q) => t.cs?.[q] ?? null);
             drag2(e, (du, dv) => relayout(it, { cs: cs0.map((q, j) => set.includes(j) ? { ...(q ?? {}), dx: Math.round(((q?.dx ?? 0) + du) * 100) / 100, dy: Math.round(((q?.dy ?? 0) + dv) * 100) / 100 } : q) })); }}
@@ -1028,7 +1030,7 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
     </aside>
 
     <div className="vec-canvas" ref={box} onScroll={e => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; }} onContextMenu={e => { e.preventDefault(); if (rightPan.current) { rightPan.current = false; return; } setCm({ x: e.clientX, y: e.clientY }); }}>
-      <svg ref={svg} viewBox={vb} width={size.w} height={size.h} onPointerDown={down} onPointerMove={moveEv} onPointerUp={up} onWheel={wheel} style={{ cursor: tool === 'pan' ? 'grab' : tool === 'select' || tool === 'node' ? 'default' : tool === 'zoom' ? 'zoom-in' : tool === 'text' ? 'text' : tool === 'pick' ? (picked ? CUR_BUCKET : CUR_DROPPER) : 'crosshair' }}>
+      <svg ref={svg} viewBox={vb} width={size.w} height={size.h} onPointerDownCapture={() => { const f = document.activeElement as HTMLElement | null; if (f && f !== ta.current && f.matches('input,select,textarea,button')) f.blur(); }} onPointerDown={down} onPointerMove={moveEv} onPointerUp={up} onWheel={wheel} style={{ cursor: tool === 'pan' ? 'grab' : tool === 'select' || tool === 'node' ? 'default' : tool === 'zoom' ? 'zoom-in' : tool === 'text' ? 'text' : tool === 'pick' ? (picked ? CUR_BUCKET : CUR_DROPPER) : 'crosshair' }}>
         <defs>
           {[...clipIds].map(id => byId.get(id) && <clipPath key={id} id={`vcl${id}`}><path d={V.itemDc(byId.get(id)!)} clipRule={byId.get(id)!.even ? 'evenodd' : 'nonzero'} /></clipPath>)}
           {defsShadow}
@@ -1194,7 +1196,8 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
       {sb && <Card id="xform" icon={<Move />} title="Dönüştür" hint="Ctrl+R: tekrarla">
         {selItems.length === 1 && !one.img && !one.text && one.subs.some(q => q.closed) && <><div className="sec-t">Köşeler</div><CornerPanel it={one} set={(f, rec = true) => applyTo(sel, f, rec)} /></>}
         <div className="sec-t">Konum ve boyut</div>
-        <div className="grid2">{([['X', 'Yatay konum (orta)', (sb.x0 + sb.x1) / 2], ['Y', 'Dikey konum (orta)', (sb.y0 + sb.y1) / 2], ['G', 'Genişlik', sb.x1 - sb.x0], ['Y2', 'Yükseklik', sb.y1 - sb.y0]] as const).map(([q, l, v], k) => <label className="ifield" key={q} title={l}>{k === 2 ? <MoveHorizontal /> : k === 3 ? <MoveVertical /> : <span className="ax">{q}</span>}<input type="number" step={0.5} value={Math.round(v * 100) / 100} onChange={e => { const x = +e.target.value; if (!Number.isFinite(x)) return; const w = sb.x1 - sb.x0, h = sb.y1 - sb.y0, cx = (sb.x0 + sb.x1) / 2, cy = (sb.y0 + sb.y1) / 2; if (k === 0) nudge(x - cx, 0); if (k === 1) nudge(0, x - cy); if (k === 2 && x > 0) applyTo(sel, it => V.mapItem(it, (a, b) => [cx + (a - cx) * x / w, cy + (b - cy) * x / w], x / w)); if (k === 3 && x > 0) applyTo(sel, it => V.mapItem(it, (a, b) => [cx + (a - cx) * x / h, cy + (b - cy) * x / h], x / h)); }} /><i>mm</i></label>)}</div>
+        <div className="grid2">{([['X', 'Yatay konum (orta)', (sb.x0 + sb.x1) / 2], ['Y', 'Dikey konum (orta)', (sb.y0 + sb.y1) / 2]] as const).map(([q, l, v], k) => <label className="ifield" key={q} title={l}><span className="ax">{q}</span><input type="number" step={0.5} value={Math.round(v * 100) / 100} onChange={e => { const x = +e.target.value; if (!Number.isFinite(x)) return; if (k === 0) nudge(x - (sb.x0 + sb.x1) / 2, 0); else nudge(0, x - (sb.y0 + sb.y1) / 2); }} /><i>mm</i></label>)}</div>
+        <div className="scale-row wh-row">{([0, 1] as const).map(k => { const w = sb.x1 - sb.x0, h = sb.y1 - sb.y0, v = k ? h : w; const field = <label className="ifield" key={k} title={k ? 'Yükseklik' : 'Genişlik'}>{k ? <MoveVertical /> : <MoveHorizontal />}<input type="number" step={0.5} min={0} value={Math.round(v * 100) / 100} onChange={e => { const x = +e.target.value; if (!Number.isFinite(x) || x <= 0 || v <= 0) return; const f = x / v; if (whLock || (k ? w : h) <= 1e-9) scaleSel(f, f); else if (k) scaleSel(1, f); else scaleSel(f, 1); }} /><i>mm</i></label>; return k ? <Fragment key={k}><button className={'ib lock' + (whLock ? ' on' : '')} title={whLock ? 'Orantılı: biri değişince öbürü de değişir (kilidi aç)' : 'Orantısız: en ve boy ayrı ayrı (kilitle)'} aria-pressed={whLock} onClick={toggleWh}>{whLock ? <Link2 /> : <Link2Off />}</button>{field}</Fragment> : field; })}</div>
         <div className="sec-t">Dönüştür</div>
         <div className="icon-seg">{([['rot', 'Döndür', RotateCw], ['scale', 'Ölçek', Scaling], ['skew', 'Eğ', IcoSkew]] as const).map(([k, l, I]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><I /><span>{l}</span></button>)}</div>
         {tab === 'rot' && <label className="ifield" title="Döndürme açısı"><RotateCw /><input type="number" step={1} value={tf.rot} onChange={e => setTf({ ...tf, rot: +e.target.value || 0 })} /><i>°</i></label>}

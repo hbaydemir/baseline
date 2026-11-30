@@ -51,6 +51,11 @@ export function App({ kernel }: { kernel: Kernel }) {
   const [tool, setTool] = useState<Tool>('translate');
   const [magnet, setMagnet] = useState(true), [symmetric, setSymmetric] = useState(false), [uniform, setUniform] = useState(false);
   const [mode, setMode] = useState<'edit' | 'surface' | 'paint' | 'measure'>('edit');
+  /** Yüzey seçimi: bütün düzgün yüzey ya da tek düz parça; keskin kenar açısı; Shift ile biriktirilen yüz sayısı. */
+  const [surfSel, setSurfSel] = useState<'smooth' | 'facet'>(() => { try { return localStorage.getItem('surf.sel') === 'facet' ? 'facet' : 'smooth'; } catch { return 'smooth'; } });
+  const [surfAngle, setSurfAngle] = useState(() => { try { return Number(localStorage.getItem('surf.angle')) || 30; } catch { return 30; } });
+  const [surfPicks, setSurfPicks] = useState(0);
+  useEffect(() => { try { localStorage.setItem('surf.sel', surfSel); localStorage.setItem('surf.angle', String(surfAngle)); } catch { /* */ } }, [surfSel, surfAngle]);
   const [decal, setDecalState] = useState<Decal>({ kind: 'raise', depth: 1 }), decalRef = useRef(decal);
   const setDecal = (d: Decal) => { decalRef.current = d; setDecalState(d); };
   const [brush, setBrush] = useState(0), [paintColor, setPaintColor] = useState('#e5484d');
@@ -229,9 +234,9 @@ export function App({ kernel }: { kernel: Kernel }) {
       select: (id, add) => setSel(s => !id ? (add ? s : []) : add ? (s.includes(id) ? s.filter(x => x !== id) : [...s, id]) : [id]),
       moved: onMoved, surface: s => handlers.current.surface(s), paint: p => handlers.current.paint(p), menu: m => setCm3(m),
     });
-    vp.current = v; v.setTheme(document.documentElement.dataset.theme === 'dark'); return () => { v.dispose(); vp.current = null; };
+    v.onPicks = setSurfPicks; vp.current = v; v.setTheme(document.documentElement.dataset.theme === 'dark'); return () => { v.dispose(); vp.current = null; };
   }, [onMoved]);
-  useEffect(() => { const v = vp.current; if (!v) return; v.tool = tool; v.magnet = magnet; v.symmetric = symmetric; v.uniform = uniform; v.brush = brush; v.setMode(mode); if (v.overhang !== overhang) v.setOverhang(overhang); v.update(built, mode === 'edit' ? sel : []); }, [built, sel, tool, magnet, symmetric, uniform, mode, brush, overhang]);
+  useEffect(() => { const v = vp.current; if (!v) return; v.tool = tool; v.magnet = magnet; v.symmetric = symmetric; v.uniform = uniform; v.brush = brush; v.surfSel = surfSel; v.surfAngle = surfAngle; v.setMode(mode); if (v.overhang !== overhang) v.setOverhang(overhang); v.update(built, mode === 'edit' ? sel : []); }, [built, sel, tool, magnet, symmetric, uniform, mode, brush, overhang, surfSel, surfAngle]);
 
   /** Yüzeye çizim: seçilen yüzün düzleminde 2B düzenleyici açılır, kaydedince yüzeye 3B olarak oturur. */
   const pendingSurface = useRef<V.Item[] | null>(null);
@@ -254,10 +259,17 @@ export function App({ kernel }: { kernel: Kernel }) {
   };
   /** Yüzeydeki eski çizimler: aynı düzlemde, aynı nesne ağacında ve kaynağı saklı olan kabartma / oymalar. */
   const surfVec = (n: Node): { items: V.Item[]; surf: Surface } | null => { try { return n.vec ? JSON.parse(n.vec) : null; } catch { return null; } };
+  /** Aynı silindir mi: yarıçap, eksen yönü ve eksen çizgisi aynı (sarılmış çizimi yeniden düzenlemek için). */
+  const sameCyl = (q: Surface, s: Surface) => {
+    if (Math.abs(q.wrap!.r - s.wrap!.r) > 0.3) return false;
+    const ax = s.y, d = Math.abs(q.y[0] * ax[0] + q.y[1] * ax[1] + q.y[2] * ax[2]); if (d < 0.999) return false;
+    const pq = q.origin.map((o, i) => o - q.n[i] * q.wrap!.r), ps = s.origin.map((o, i) => o - s.n[i] * s.wrap!.r), w = pq.map((x, i) => x - ps[i]), along = w[0] * ax[0] + w[1] * ax[1] + w[2] * ax[2];
+    return Math.hypot(w[0] - ax[0] * along, w[1] - ax[1] * along, w[2] - ax[2] * along) < 0.3;
+  };
   const decalsOn = (s: Surface): Node[] => {
     const top = docRef.current.nodes.find(t => t.id === s.id || !!find([t], s.id)); if (!top) return [];
     const out: Node[] = [];
-    each([top], n => { const v = surfVec(n); if (!v) return; const q = v.surf, dot = q.n[0] * s.n[0] + q.n[1] * s.n[1] + q.n[2] * s.n[2], off = Math.abs((q.origin[0] - s.origin[0]) * s.n[0] + (q.origin[1] - s.origin[1]) * s.n[1] + (q.origin[2] - s.origin[2]) * s.n[2]); if (dot > 0.999 && off < 0.3) out.push(n); });
+    each([top], n => { const v = surfVec(n); if (!v) return; const q = v.surf, dot = q.n[0] * s.n[0] + q.n[1] * s.n[1] + q.n[2] * s.n[2], off = Math.abs((q.origin[0] - s.origin[0]) * s.n[0] + (q.origin[1] - s.origin[1]) * s.n[1] + (q.origin[2] - s.origin[2]) * s.n[2]); if (!!q.wrap !== !!s.wrap) return; if (q.wrap && s.wrap) { if (sameCyl(q, s)) out.push(n); return; } if (dot > 0.999 && off < 0.3) out.push(n); });
     return out;
   };
   /** Yüzeye çiz: yeni çizim ya da (old verilirse) var olan çizimleri düzenleme. */
@@ -267,7 +279,7 @@ export function App({ kernel }: { kernel: Kernel }) {
     const prev = old.map(surfVec).filter((v): v is { items: V.Item[]; surf: Surface } => !!v);
     if (prev.length) { V.bumpId(prev.flatMap(v => v.items)); const o = old[0], h = num(o.params.h ?? 1, vars); setDecal({ kind: o.hole ? 'cut' : 'raise', depth: r3(Math.max(0.2, o.hole ? h - 0.6 : h - 0.2)) }); }
     setVec({
-      title: `Yüzeye çiz: ${host.name}`, guide: s.outline,
+      title: s.wrap ? `Yüzeye sar: ${host.name} · ${s.wrap.full ? 'çevre' : 'yay'} ${r3(s.wrap.arc * s.wrap.r)} mm (Ø${r3(s.wrap.r * 2)})` : `Yüzeye çiz: ${host.name}`, guide: s.outline,
       items: prev.length ? prev.flatMap(v => v.items.map(it => ({ ...it, id: V.newId() }))) : pendingSurface.current ? centerOn(pendingSurface.current, s.outline) : [],
       to2d: its => sendTo2d(its, s.outline, host.name),
       save: (svg, items) => {
@@ -276,7 +288,8 @@ export function App({ kernel }: { kernel: Kernel }) {
         const depth = decalRef.current.depth, cut = decalRef.current.kind === 'cut', embed = cut ? depth : 0.2, h = cut ? depth + 0.6 : depth + embed;
         const pos = s.origin.map((o, i) => r3(o - N[i] * embed)) as V3;
         const effects = [];
-        if (!s.flat) { // eğri yüzey: çizimin altındaki yüzey yüksekliği
+        if (s.wrap) effects.push({ type: 'wrap', params: { r: r3(s.wrap.r), e: r3(embed) } }); // silindir: açılmış çizim etrafına sarılır
+        else if (!s.flat) { // eğri yüzey: çizimin altındaki yüzey yüksekliği
           const nx = 24, ny = 24, x0 = b.x0, x1 = b.x1, y0 = -b.y1, y1 = -b.y0, dx = (x1 - x0) / (nx - 1) || 1, dy = (y1 - y0) / (ny - 1) || 1, pts: [number, number][] = [];
           for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) pts.push([x0 + i * dx, y0 + j * dy]);
           const hs = vp.current!.heights(s.id, s, pts), ok = hs.filter(Number.isFinite), lo = ok.length ? Math.min(...ok) : 0;
@@ -468,8 +481,15 @@ export function App({ kernel }: { kernel: Kernel }) {
       </div>
       {mode === 'measure' && <div className="banner"><b>Ölç</b><span>İki noktaya tıkla; köşeye ve kenar ortasına yapışır (Shift: serbest). Yeni ölçü için tekrar tıkla.</span><button onClick={() => { setMode('edit'); setTimeout(() => setMode('measure'), 0); }}>Temizle</button><button className="ib" aria-label="Kapat" onClick={() => setMode('edit')}><X /></button></div>}
       {mode === 'surface' && <div className="banner">
-        <b>Bir yüze tıkla</b><span>Çizim, tıkladığın yüze oturtulmak üzere açılır.</span>
-        <button className="ib" aria-label="Vazgeç" onClick={() => { pendingSurface.current = null; setMode('edit'); }}><X /></button>
+        <b>Bir yüze tıkla</b>
+        <div className="icon-seg surf-seg" role="group" aria-label="Yüzey seçimi">
+          <button className={surfSel === 'smooth' ? 'on' : ''} title="Keskin kenara kadar bütün yüzey (silindirin yanı tek parça; silindirse etrafına sarılır)" onClick={() => setSurfSel('smooth')}><Cylinder /><span>Tüm yüzey</span></button>
+          <button className={surfSel === 'facet' ? 'on' : ''} title="Yalnız tıkladığın düz parça" onClick={() => setSurfSel('facet')}><Square /><span>Tek parça</span></button>
+        </div>
+        {surfSel === 'smooth' && <label className="ifield surf-ang" title="Bu açıdan keskin kenarda yüzey biter (küçük: daha çok bölünür, büyük: yuvarlatılmış kenarları da alır)"><span className="ax">∠</span><input type="number" min={5} max={89} step={5} value={surfAngle} onChange={e => setSurfAngle(Math.max(5, Math.min(89, +e.target.value || 30)))} /><i>°</i></label>}
+        <span>{surfPicks ? `${surfPicks} yüz seçili. Shift + tık: ekle / çıkar.` : 'Shift + tık: birden çok yüz seç. Silindirde çizim etrafına sarılır.'}</span>
+        {surfPicks > 0 && <button className="tb primary" onClick={() => vp.current?.surfacePicks()}>Seçilenlere çiz</button>}
+        <button className="ib" aria-label="Vazgeç" onClick={() => { pendingSurface.current = null; vp.current?.clearPicks(); setMode('edit'); }}><X /></button>
       </div>}
       {paintTarget && <div className="banner">
         <b>Boya</b>
@@ -520,7 +540,9 @@ export function App({ kernel }: { kernel: Kernel }) {
     }} />}
     {cm3 && <div className="vcm" style={{ left: Math.min(cm3.x, innerWidth - 230), top: Math.min(cm3.y, innerHeight - 300) }} onPointerDown={e => e.stopPropagation()} onContextMenu={e => e.preventDefault()}>
       {cm3.id ? <>
-        <button onClick={() => { setCm3(null); vp.current?.surfaceAtMenu(); }} disabled={!vp.current?.hasMenuFace()}>Yüzeye çiz<small>bu yüze yazı / şekil</small></button><i />
+        <button onClick={() => { setCm3(null); vp.current?.surfaceAtMenu('smooth'); }} disabled={!vp.current?.hasMenuFace()}>Yüzeye çiz<small>tüm yüzey; silindirse etrafına sarılır</small></button>
+        <button onClick={() => { setCm3(null); vp.current?.surfaceAtMenu('facet'); }} disabled={!vp.current?.hasMenuFace()}>Yüzeye çiz: tek parça<small>yalnız tıkladığın düz parça</small></button>
+        <button onClick={() => { setCm3(null); setSel([]); setMode('surface'); }}>Yüzey seç…<small>Shift + tık ile birden çok yüz</small></button><i />
         <button onClick={() => { setCm3(null); run(sel.map(id => ({ op: 'duplicate', id }) as Command), true); }}>Çoğalt<small>Ctrl+D</small></button>
         <button onClick={() => { setCm3(null); copySel(false); }}>Kopyala<small>Ctrl+C</small></button>
         <button onClick={() => { setCm3(null); run(sel.map(id => ({ op: 'place', id, on: 'plate' }) as Command)); }} disabled={!top}>Tablaya oturt</button>

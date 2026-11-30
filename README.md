@@ -52,6 +52,9 @@ Baseline, 3D yazıcıyla üretim yapanlar için tek bir masaüstü program olmay
 
 Nesneyi seç, imleci bir yüzün üstüne getir: yüz parlar. Sağ tıkla **Yüzeye çiz**: o yüzün tam şekli ve ölçüsüyle 2D çizim ekranı açılır. Yazı, şekil ya da SVG ekle, **kabartma** ya da **oyma** olarak kaydet; düz ya da eğri yüzeye oturur. Yüzün şeklini ve tasarımını **vektör sayfasına gönder**ip UV baskı ve lazer için birebir ölçülü PDF / SVG alabilirsin. Kabartma / oyma ve yükseklik ayarı sağ panelin **Yüzey** sekmesindedir. Bitirdiğin çizimi sonradan aynı yüzde yeniden **Yüzeye çiz** ile (ya da kabartmayı seçip **Vektörde düzenle** ile) açarsın; yazılar yine düzenlenebilir yazı olarak gelir. Yüzeye çiz açıkken üstteki **İçe aktar** ve **Dışa aktar** yüzey çizimi için çalışır. Yazı hizası (sola, ortaya, sağa, iki yana) üst çubuktaki hizalama düğmelerinin yanındadır.
 
+- **Tüm yüzey / tek parça:** Yüzeye çiz, keskin kenara kadar bütün düzgün yüzeyi alır; silindirin yanı tek parça gelir. Yalnız tıkladığın düz parça için sağ tıkta **Yüzeye çiz: tek parça**. Sağ tıkta **Yüzey seç…** ile Shift + tık yaparak birden çok yüz seçip **Seçilenlere çiz** diyebilirsin. Hangi açıdaki kenarın yüzeyi böleceği bantta ayarlanır (varsayılan 30°).
+- **Silindire sar:** Silindir yüzeyinde (içe aktarılan modellerde de) 2D ekranında açılmış hâli, çevre × yükseklik boyunda dikdörtgen olarak açılır. Kaydedince çizim yüzeye yansıtılmaz, silindirin etrafına sarılır: 360° yazı, desen, tırtıl. Yeniden **Yüzeye çiz** ile aynı silindiri açınca sarılı çizim düzenlenmek üzere gelir.
+
 ![Yüze sağ tık menüsü](docs/images/3d-yuzeye-ciz.png)
 
 ## 2D vektör çizim
@@ -82,6 +85,7 @@ Vektör sayfası, CorelDRAW kullananların alışkanlıklarıyla çalışır: ay
   - **Bozma:** itme / çekme, fermuar, girdap; merkez taşınabilir.
   - **Şeffaflık:** genel ya da sürükleyerek geçişli. **Geçiş:** bir nesneden öbürüne sürükle.
   - Efektler canlıdır: kaldırınca şekil eski hâline döner. "Efektleri kalıcı yap" ile ayrı nesnelere dönüşür. Dışa aktarmada ve 3B'ye gönderirken vektör efektler (blok gölge, kontür) şekil olarak yazılır.
+- **En / boy kilidi:** Dönüştür sekmesinde en ile boy arasında orantı kilidi; açıkken ikisi ayrı ayrı yazılır. Yazı tek yönde uzatılsa, eğilse ya da aynalansa da düzenlenebilir yazı olarak kalır.
 - **Köşeler (Corel gibi):** Seçili şeklin köşeleri yuvarla, içe yuvarla ya da pah; dört köşe kilitliyken birlikte, kilit açıkken ayrı ayrı. Dönüştür sekmesinin en üstünde; kaldırınca şekil eski hâline döner.
 - **Yola oturt:** Yazı ve şekli seç, "Dışına oturt" ya da "İçine oturt". Yazı şekle bağlı kalır: fareyle sürükleyince yol boyunca kayar ve yoldan uzaklaşır / yaklaşır; konum ve uzaklık panelden mm ile de girilir. Şekli taşıyınca ya da büyütünce yazı birlikte gelir. "Eğriye çevir" ile yoldaki hâli kalıcı olur, şekil silinebilir.
 - **Diğer:** PowerClip (seçim kutusu yalnız kabı gösterir), desen dolgu, resmi vektöre çevirme. Şekil çizerken şeklin kendisi anlık görünür.

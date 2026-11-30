@@ -9,6 +9,8 @@ export interface TextMeta {
   value: string; size: number; font: string;
   /** İlk satırın taban çizgisindeki çapa noktası (hizaya göre sol / orta / sağ). */
   x: number; y: number; rot?: number;
+  /** Orantısız ölçek / eğme / aynalama (Corel gibi yazı düzenlenebilir kalır): dünya tarafında 2x2 matris [a b c d], dönüşten önce uygulanır. */
+  tm?: [number, number, number, number];
   /** Harf aralığı (mm), satır aralığı (çarpan), hiza. */
   ls?: number; lh?: number; align?: 'left' | 'center' | 'right' | 'justify';
   /** Harf harf stil (renk, yazı tipi, boy); dizi metnin karakterleriyle hizalı. */
@@ -165,7 +167,18 @@ export function bounds(items: Item[]) {
 /** (cx, cy) çevresinde derece cinsinden döndürme. */
 export const rotFn = (deg: number, cx: number, cy: number) => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return (a: number, b: number): V => [cx + (a - cx) * c - (b - cy) * s, cy + (a - cx) * s + (b - cy) * c]; };
 /** Öğeyi döndürür; yazıysa açısını da hatırlar (metin değişince dönük kalsın). */
-export const rotateItem = (it: Item, deg: number, cx: number, cy: number): Item => { const m = mapItem(it, rotFn(deg, cx, cy)); return m.text ? { ...m, text: { ...m.text, rot: ((m.text.rot ?? 0) + deg) % 360 } } : m; };
+export const rotateItem = (it: Item, deg: number, cx: number, cy: number): Item => { const m = mapItem(it, rotFn(deg, cx, cy)); if (!m.text) return m; const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), tm = m.text.tm && mulM(mulM([c, -s, s, c], m.text.tm), [c, s, -s, c]); return { ...m, text: { ...m.text, rot: ((m.text.rot ?? 0) + deg) % 360, ...(tm ? { tm: cleanM(tm) } : {}) } }; };
+export type M2 = [number, number, number, number];
+export const mulM = (p: M2, q: M2): M2 => [p[0] * q[0] + p[1] * q[2], p[0] * q[1] + p[1] * q[3], p[2] * q[0] + p[3] * q[2], p[2] * q[1] + p[3] * q[3]];
+const cleanM = (m: M2): M2 | undefined => { const r = m.map(v => Math.round(v * 1e6) / 1e6) as M2; return r[0] === 1 && r[1] === 0 && r[2] === 0 && r[3] === 1 ? undefined : r; };
+/** Doğrusal dönüşüm (orantısız ölçek, eğme, aynalama) c merkezli; yazı yazı olarak kalır (tm matrisine işlenir). */
+export function linearItem(it: Item, L: M2, cx: number, cy: number): Item {
+  const det = L[0] * L[3] - L[1] * L[2], k = Math.sqrt(Math.abs(det)) || 1;
+  const m = mapItem(it, (x, y) => { const dx = x - cx, dy = y - cy; return [cx + L[0] * dx + L[1] * dy, cy + L[2] * dx + L[3] * dy]; }, k);
+  if (!m.text || m.text.path) return m;
+  const tm = cleanM(mulM(L.map(v => v / k) as M2, m.text.tm ?? [1, 0, 0, 1]));
+  const { tm: _o, ...rest } = m.text; return { ...m, text: tm ? { ...rest, tm } : rest };
+}
 /** "M a b L c d" parçalarından oluşan sınırı kapalı yollara birleştirir (Corel ve lazerde tek şekil olsun). */
 export function joinOutline(d: string): string {
   const re = /M\s*(-?[\d.e-]+)[\s,]+(-?[\d.e-]+)\s*L\s*(-?[\d.e-]+)[\s,]+(-?[\d.e-]+)/g, segs: V[][] = [];
