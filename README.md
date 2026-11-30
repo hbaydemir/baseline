@@ -57,6 +57,26 @@ Nesneyi seç, imleci bir yüzün üstüne getir: yüz parlar. Sağ tıkla **Yüz
 
 ![Yüze sağ tık menüsü](docs/images/3d-yuzeye-ciz.png)
 
+## Uzman modu
+
+Temel kullanıcının kafası karışmasın diye ileri düzey araçlar gizlidir. Sol alttaki **Uzman modu** anahtarıyla açılır; ücretsizdir ve kalıcıdır. Uzman araçlarıyla yapılmış nesneler temel modda da görünür, taşınır ve baskıya gider; ayarlarına tıklayınca tek tıkla Uzman modunu açtırır. Yapay zekâ (MCP) modu ne olursa olsun bütün araçları kullanabilir.
+
+- **Döndürerek oluştur:** Profili 2D düzenleyicide eksenin sağına çiz; Z ekseni etrafında döner (vazo, kadeh, mil, kasnak). Açı ve pürüzsüzlük ayarlanır.
+- **Yol boyunca süpür:** Bir profil ve üstten görünüşte bir yol çiz; profil yol boyunca taşınır (kulp, eğri boru, çerçeve pervazı). Kapalı yol halka yapar.
+- **Kesitler arası geçiş:** Alt ve üst kesiti ayrı ayrı çiz; aradaki geçiş kendiliğinden oluşur (kareden daireye adaptör, huni, fan kanalı). Burgu verilebilir.
+- **Kenar yuvarlat / pah:** Nesneye sağ tıkla → Kenar yuvarlat / pah. Kenar çizgilerine tıklayarak seç (Tümünü seç de var), yarıçapı yaz, Uygula. Dış kenarda malzeme alınır, iç köşeye malzeme eklenir; daire kenarlar dikişsiz yuvarlatılır.
+- **Et kalınlığı (gerçek):** Her yerde aynı duvar kalınlığıyla içini boşaltır; üstü ya da altı açık seçeneği var (Efektler).
+- **Gyroid kafes:** İçi hafif ve dayanıklı kafes; dış duvar kalınlığı ayarlanır (Efektler).
+- **Yüzeyi dışarı çek / içeri it:** Düz bir yüze sağ tıkla; yüzün kendi şekliyle prizma eklenir ya da oyulur. Miktar sağ paneldeki Yükseklik ile değişir.
+- **Diş aç:** Silindir biçimli bir yüze (mil ya da delik) sağ tıkla → Diş aç. Dışta mil dişi, delikte somun dişi açılır; çap ve adım yakın metrik ölçüden seçilir, sonra değiştirilir.
+- **Ölçülü çizim (2D):** Bir şekil seçiliyken sağ panelde Ölçülü çizim: kenar boyu, köşe açısı, yatay / dikey, eşit, paralel, dik. Değer yazınca kilitlenir, noktaları sürükleyince kilitler korunur.
+- **STEP:** STEP dosyası içe aktarılır (OpenCascade ile; bkz. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), model STEP olarak dışa verilir (FreeCAD / Fusion / SolidWorks açar; yüzeyler üçgenlerden oluşur).
+
+Temel modda da yeni gelenler:
+- **Resimden kabartma / litofan:** Şekiller menüsünden ya da bir resmi pencereye sürükleyerek. Litofanda koyu yerler kalın olur, ışığa tutunca resim görünür; kabartmada açık renkler yüksek olur. Genişlik, en ince / en kalın ve çerçeve ayarlanır.
+- **Koniye ve küreye sar:** Yüzeye çiz bardak ya da saksı gibi konilerde açılmış hâli halka dilimi olarak açar ve tasarımı etrafına sarar; kürede enlem / boylam boyunca sarar.
+- **Kaide ekle:** Nesneye sağ tıkla → Kaide ekle; altına yuvarlak ya da dikdörtgen taban gelir.
+
 ## 2D vektör çizim
 
 Vektör sayfası, CorelDRAW kullananların alışkanlıklarıyla çalışır: aynı kısayollar, aynı mantık.
@@ -108,7 +128,7 @@ Vektör sayfası, CorelDRAW kullananların alışkanlıklarıyla çalışır: ay
 | | Açar / içe aktarır | Kaydeder / dışa aktarır |
 | --- | --- | --- |
 | **Belge** | `.baseline` (2D ve 3D birlikte) | `.baseline`; ilk kayıttan sonra her değişiklik otomatik kaydedilir. Kaydet düğmesi “Üzerine kaydet” ya da “Farklı kaydet” sorar; kaydedilmemiş değişiklik varsa düğmede turuncu nokta yanar |
-| **3D** | STL, OBJ, 3MF (renkler ve Bambu boyası dahil), SVG; otomatik onarım | 3MF (çok renkli, Bambu profiliyle), STL, OBJ |
+| **3D** | STL, OBJ, 3MF (renkler ve Bambu boyası dahil), STEP, SVG, resim (PNG / JPG → litofan); otomatik onarım | 3MF (çok renkli, Bambu profiliyle), STL, OBJ, STEP |
 | **2D** | SVG, PDF, AI (PDF uyumlu), DXF, JPG, PNG, TIFF, WEBP, BMP | PDF (her artboard ayrı sayfa ya da tek sayfa), AI, SVG, DXF, PNG, JPG |
 
 Belgede hem 3D model hem vektör çizim varsa Baseline açarken hangisini açacağını sorar.
@@ -149,7 +169,7 @@ Baseline, Claude ve Codex için bir MCP sunucusuyla gelir. Programda **Yapay zek
 
 ## Yol haritası
 
-Sıradaki ve tartışılan işler [TODO.md](TODO.md) dosyasında. Şu an konuşulanlar: 3D'de kenara tıklayıp pah veya yuvarlatma vermek ve bir köşeyi serbestçe şekillendirmek.
+Sıradaki ve tartışılan işler [TODO.md](TODO.md) dosyasında. Sırada: parçaları eklemle bağlayıp hareket ve çakışma testi (montaj).
 
 ## Kurumsal kimlik
 

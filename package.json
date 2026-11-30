@@ -1,7 +1,7 @@
 {
   "name": "baseline",
   "private": true,
-  "version": "0.9.1",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -24,6 +24,7 @@
     "fflate": "^0.8.3",
     "lucide-react": "^1.80.0",
     "manifold-3d": "^3.5.5",
+    "occt-import-js": "^0.0.23",
     "opentype.js": "^2.0.0",
     "pdfjs-dist": "4.10.38",
     "qrcode-generator": "2.0.4",

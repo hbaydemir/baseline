@@ -252,7 +252,7 @@ function one(d: Doc, c: Command, created: string[], boundsOf?: BoundsOf) {
 function checkAsset(d: Doc, n: Node) { if (n.type === 'mesh' && !(d.assets && Object.hasOwn(d.assets, String(n.params.asset)))) throw new Error(`Model verisi yok: ${n.params.asset}`); }
 /** Kaydetmek için: kullanılmayan model verisi atılır. */
 export function serialize(doc: Doc): string {
-  const used = new Set<string>(); each(doc.nodes, n => { if (n.type === 'mesh') used.add(String(n.params.asset)); });
+  const used = new Set<string>(); each(doc.nodes, n => { for (const f of SHAPES[n.type]?.fields ?? []) if (f.kind === 'asset' && n.params[f.key] !== undefined) used.add(String(n.params[f.key])); });
   const { assets, ...rest } = doc, keep = Object.entries(assets ?? {}).filter(([k]) => used.has(k));
   return JSON.stringify({ ...rest, ...(keep.length ? { assets: Object.fromEntries(keep) } : {}) }, null, 1);
 }

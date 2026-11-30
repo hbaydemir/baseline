@@ -35,6 +35,8 @@ export interface Item {
   opacity?: number; shadow?: Shadow;
   /** PowerClip: bu öğe şu kabın içinde kırpılır. */
   clip?: number;
+  /** Ölçülü çizim kısıtları (Uzman modu; ilk alt yola uygulanır). */
+  cons?: import('./sketchSolve').Cons[];
   /** Alt yol başına dolgu (harf renkleri); null: öğenin dolgusu. */
   subFill?: (string | null)[];
   /** Yerleştirilmiş resim: çerçeve subs[0] (sol üst, sağ üst, sağ alt, sol alt); key: çizimin resim deposu. */
@@ -167,7 +169,7 @@ export function bounds(items: Item[]) {
 /** (cx, cy) çevresinde derece cinsinden döndürme. */
 export const rotFn = (deg: number, cx: number, cy: number) => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return (a: number, b: number): V => [cx + (a - cx) * c - (b - cy) * s, cy + (a - cx) * s + (b - cy) * c]; };
 /** Öğeyi döndürür; yazıysa açısını da hatırlar (metin değişince dönük kalsın). */
-export const rotateItem = (it: Item, deg: number, cx: number, cy: number): Item => { const m = mapItem(it, rotFn(deg, cx, cy)); if (!m.text) return m; const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), tm = m.text.tm && mulM(mulM([c, -s, s, c], m.text.tm), [c, s, -s, c]); return { ...m, text: { ...m.text, rot: ((m.text.rot ?? 0) + deg) % 360, ...(tm ? { tm: cleanM(tm) } : {}) } }; };
+export const rotateItem = (it: Item, deg: number, cx: number, cy: number): Item => { const m0 = mapItem(it, rotFn(deg, cx, cy)), m = m0.cons ? { ...m0, cons: m0.cons.filter(c => c.k !== 'h' && c.k !== 'v') } : m0; if (!m.text) return m; const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), tm = m.text.tm && mulM(mulM([c, -s, s, c], m.text.tm), [c, s, -s, c]); return { ...m, text: { ...m.text, rot: ((m.text.rot ?? 0) + deg) % 360, ...(tm ? { tm: cleanM(tm) } : {}) } }; };
 export type M2 = [number, number, number, number];
 export const mulM = (p: M2, q: M2): M2 => [p[0] * q[0] + p[1] * q[2], p[0] * q[1] + p[1] * q[3], p[2] * q[0] + p[3] * q[2], p[2] * q[1] + p[3] * q[3]];
 const cleanM = (m: M2): M2 | undefined => { const r = m.map(v => Math.round(v * 1e6) / 1e6) as M2; return r[0] === 1 && r[1] === 0 && r[2] === 0 && r[3] === 1 ? undefined : r; };
@@ -210,7 +212,7 @@ function mapFx(fx: Fx | undefined, f: (x: number, y: number) => V): Fx | undefin
 export function mapItem(it: Item, f: (x: number, y: number) => V, swK = 1): Item {
   const t = it.text && (() => { const [x, y] = f(it.text!.x, it.text!.y); return { ...it.text!, x, y, size: it.text!.size * swK, ls: (it.text!.ls ?? 0) * swK }; })();
   if (t?.path) t.path = { ...t.path, pts: t.path.pts.map(([x, y]) => f(x, y)) };
-  return { ...it, ...(t ? { text: t } : {}), ...(it.fx ? { fx: mapFx(it.fx, f) } : {}), sw: it.fixedStroke ? it.sw : it.sw * swK, subs: it.subs.map(s => ({ closed: s.closed, pts: s.pts.map(p => { const [x, y] = f(p.x, p.y), o: Pt = { x, y }; if (p.ix !== undefined) [o.ix, o.iy] = f(p.ix, p.iy!); if (p.ox !== undefined) [o.ox, o.oy] = f(p.ox, p.oy!); return o; }) })) };
+  return { ...it, ...(t ? { text: t } : {}), ...(it.fx ? { fx: mapFx(it.fx, f) } : {}), ...(it.cons && swK !== 1 ? { cons: it.cons.map(c => c.k === 'len' ? { ...c, v: (c.v ?? 0) * swK } : c) } : {}), sw: it.fixedStroke ? it.sw : it.sw * swK, subs: it.subs.map(s => ({ closed: s.closed, pts: s.pts.map(p => { const [x, y] = f(p.x, p.y), o: Pt = { x, y }; if (p.ix !== undefined) [o.ix, o.iy] = f(p.ix, p.iy!); if (p.ox !== undefined) [o.ox, o.oy] = f(p.ox, p.oy!); return o; }) })) };
 }
 /** Bezier'i t'de ikiye böler. */
 function split(p: V[], t: number): [V[], V[]] {

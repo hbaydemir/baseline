@@ -12,6 +12,7 @@ import * as V from './vector';
 import * as Fx from './vectorFx';
 import * as Br from './vectorBrush';
 import { BrushPanel } from './BrushPanel';
+import { CONS_LABEL, consError, cornerAngle, segLen, solve, type Cons } from './sketchSolve';
 import { CornerPanel, PathPanel, FX_TOOLS, FxHandles, FxList, FxPanel, fxCreate, type FxDefaults, type FxKey } from './VectorFxUI';
 import { IcoArrowSize, IcoCapButt, IcoCapRound, IcoCapSquare, IcoJoinBevel, IcoJoinMiter, IcoJoinRound, IcoLetterSpace, IcoLineHeight, IcoSkew, IcoStrokeW, IcoSteps, IcoBackMinusFront, IcoBoundary, IcoCombine, IcoFrontMinusBack, IcoIntersect, IcoSimplify, IcoTrim, IcoWeld } from './vecIcons';
 import * as O from './vectorOps';
@@ -88,9 +89,9 @@ async function imageData(name: string, data: Uint8Array): Promise<{ src: string;
   const out = { src, w: bmp.width, h: bmp.height }; bmp.close(); return out;
 }
 export interface Decal { kind: 'raise' | 'cut'; depth: number }
-interface Props { kernel: Kernel; title: string; initial: V.Item[]; guide?: string; note?: string; onSave?(svg: string, items: V.Item[]): void; onClose(): void; free?: FreeMode; onSendTo2d?(items: V.Item[]): void; decal?: Decal; onDecal?(d: Decal): void; /** Üst başlıktaki İçe / Dışa aktar bu düzenleyiciye bağlanır. */ api?: MutableRefObject<VectorApi | null> }
+interface Props { /** Uzman modu: ölçülü çizim kısıtları. */ expert?: boolean; kernel: Kernel; title: string; initial: V.Item[]; guide?: string; note?: string; onSave?(svg: string, items: V.Item[]): void; onClose(): void; free?: FreeMode; onSendTo2d?(items: V.Item[]): void; decal?: Decal; onDecal?(d: Decal): void; /** Üst başlıktaki İçe / Dışa aktar bu düzenleyiciye bağlanır. */ api?: MutableRefObject<VectorApi | null> }
 
-export function VectorEditor({ kernel, title, initial, guide, note, onSave, onClose, free, onSendTo2d, decal, onDecal, api }: Props) {
+export function VectorEditor({ expert, kernel, title, initial, guide, note, onSave, onClose, free, onSendTo2d, decal, onDecal, api }: Props) {
   const isFree = !!free, hidden = !!free?.hidden;
   const [assets, setAssets] = useState<Record<string, string>>(free?.sketch?.assets ?? {});
   const [layers, setLayers] = useState<IO.Layer[]>(() => free?.sketch?.layers?.length ? free.sketch.layers : [{ id: 1, name: 'Katman 1' }]);
@@ -151,6 +152,8 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
   const [traceOpt, setTraceOpt] = useState<O.TraceOpts>({ colors: 4, width: 60, detail: 0.5, removeBg: true, smooth: true });
   const [rename, setRename] = useState<number | null>(null);
   const [tab, setTab] = useState<'rot' | 'scale' | 'skew'>('rot');
+  /** Ölçülü çizim: iki kenarlı kısıtta (eşit / paralel / dik) ilk seçilen kenar. */
+  const [consPick, setConsPick] = useState<{ k: 'eq' | 'par' | 'perp'; s: number } | null>(null);
   const [whLock, setWhLock] = useState(() => { try { return localStorage.getItem('vec.whLock') !== '0'; } catch { return true; } });
   const toggleWh = () => setWhLock(v => { try { localStorage.setItem('vec.whLock', v ? '0' : '1'); } catch { /* */ } return !v; });
   const [tf, setTf] = useState({ rot: 90, sx: 100, sy: 100, kx: 0, ky: 0, copies: 0, lockS: true });
@@ -750,6 +753,7 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
         p[k[0]] = op[k[0]]! + (x - x0); p[k[1]] = op[k[1]]! + (y - y0);
         if (!ev.altKey && p[o[0]] !== undefined) { const l = Math.hypot(p[o[0]]! - p.x, p[o[1]]! - p.y), vx = p.x - p[k[0]]!, vy = p.y - p[k[1]]!, m = Math.hypot(vx, vy) || 1; p[o[0]] = p.x + vx / m * l; p[o[1]] = p.y + vy / m * l; }
       }
+      const ci = b.find(q => q.id === n.item); if (ci?.cons?.length && n.sub === 0) ci.subs[0] = solve(ci.subs[0], ci.cons, [n.i]);
       setItems(b, first); first = false;
     };
   };
@@ -1049,6 +1053,10 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
         {snapP && <g className="vsnapp"><rect x={snapP[0] - 4 * px} y={snapP[1] - 4 * px} width={8 * px} height={8 * px} strokeWidth={1.5 * px} /></g>}
         {snapL.x !== undefined && <line className="vsnap" x1={snapL.x} x2={snapL.x} y1={view.y - size.h * px} y2={view.y + size.h * px} strokeWidth={px} />}
         {snapL.y !== undefined && <line className="vsnap" y1={snapL.y} y2={snapL.y} x1={view.x - size.w * px} x2={view.x + size.w * px} strokeWidth={px} />}
+        {expert && selItems.length === 1 && selItems[0].cons?.length && (() => { const it = selItems[0], sub = it.subs[0], n = sub.pts.length; return <g className="cons-labels" style={{ pointerEvents: 'none' }}>{it.cons!.map((c, k) => {
+          if (c.k === 'ang') { const p = sub.pts[c.s]; return <text key={k} x={p.x + 3 * px} y={p.y - 3 * px} fontSize={11 * px}>{Math.round((c.v ?? 0) * 10) / 10}°</text>; }
+          const a = sub.pts[c.s % n], b = sub.pts[(c.s + 1) % n]; if (!a || !b) return null; const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, l = Math.hypot(b.x - a.x, b.y - a.y) || 1, ox = -(b.y - a.y) / l * 9 * px, oy = (b.x - a.x) / l * 9 * px;
+          return <text key={k} x={mx + ox} y={my + oy} fontSize={11 * px} textAnchor="middle" dominantBaseline="middle">{c.k === 'len' ? `${Math.round((c.v ?? 0) * 100) / 100}` : c.k === 'h' ? '—' : c.k === 'v' ? '|' : c.k === 'eq' ? '=' : c.k === 'par' ? '∥' : '⊥'}</text>; })}</g>; })()}
         {tool === 'select' && sb && !edit && !(selItems.length === 1 && selItems[0].text?.path) && <g className="selbox">
           <rect x={sb.x0} y={sb.y0} width={sb.x1 - sb.x0} height={sb.y1 - sb.y0} strokeWidth={px * 0.5} strokeDasharray={`${3 * px}`} />
           {xform === 'scale' ? [-1, 0, 1].flatMap(ix => [-1, 0, 1].map(iy => (ix || iy) ? <rect key={`${ix},${iy}`} x={(ix < 0 ? sb.x0 : ix > 0 ? sb.x1 : (sb.x0 + sb.x1) / 2) - r} y={(iy < 0 ? sb.y0 : iy > 0 ? sb.y1 : (sb.y0 + sb.y1) / 2) - r} width={2 * r} height={2 * r} strokeWidth={px} onPointerDown={e => handleDown('scale', ix, iy, e)} style={{ cursor: ix && iy ? (ix === iy ? 'nwse-resize' : 'nesw-resize') : ix ? 'ew-resize' : 'ns-resize' }} /> : null))
@@ -1193,6 +1201,36 @@ export function VectorEditor({ kernel, title, initial, guide, note, onSave, onCl
         {!isFree && <p className="hint">Yüzeyde ve 3B'de çizgi kalınlığı da katı olur.</p>}
       </Card>
 
+      {expert && selItems.length === 1 && !one.text && !one.img && one.subs[0] && one.subs[0].pts.length >= 2 && one.subs[0].pts.length <= 60 && (() => {
+        const sub = one.subs[0], cons = one.cons ?? [], n = sub.pts.length, segs = sub.closed ? n : n - 1, err = consError(sub, cons);
+        const put = (list: Cons[], fix = [0]) => applyTo([one.id], it => ({ ...it, cons: list.length ? list : undefined, subs: [solve(it.subs[0], list, fix), ...it.subs.slice(1)] }));
+        const has = (k: Cons['k'], s: number) => cons.find(c => c.k === k && c.s === s);
+        const tog = (k: Cons['k'], s: number, v?: number) => put(has(k, s) ? cons.filter(c => !(c.k === k && c.s === s)) : [...cons.filter(c => !(c.s === s && ((k === 'h' && c.k === 'v') || (k === 'v' && c.k === 'h')))), { k, s, v }], [s]);
+        const setV = (k: 'len' | 'ang', s: number, v: number) => { if (!(v > 0)) return; put([...cons.filter(c => !(c.k === k && c.s === s)), { k, s, v }], k === 'len' ? [s] : [s]); };
+        const [pick, setPick] = [consPick, setConsPick];
+        const pair = (k: 'eq' | 'par' | 'perp', s: number) => { if (pick && pick.k === k && pick.s !== s) { put([...cons, { k, s: pick.s, s2: s }], [pick.s]); setPick(null); } else setPick({ k, s }); };
+        return <Card id="cons" icon={<Ruler />} title="Ölçülü çizim" hint="kenar boyu, açı, yatay / dikey">
+          <p className="hint">Değer yazınca kenar o ölçüye kilitlenir; noktaları sürükleyince kilitler korunur. {pick ? `${CONS_LABEL[pick.k]}: ikinci kenarı seç.` : ''}</p>
+          <div className="cons-list">{Array.from({ length: segs }, (_, s) => { const L = has('len', s), H = has('h', s), Vv = has('v', s);
+            return <div className="cons-row" key={s}><span className="cons-n">K{s + 1}</span>
+              <label className={'ifield' + (L ? ' on' : '')} title={`${s + 1}. kenarın boyu`}><MoveHorizontal /><input type="number" step={0.5} min={0.01} value={Math.round(segLen(sub, s) * 100) / 100} onChange={e => setV('len', s, +e.target.value)} /><i>mm</i></label>
+              <div className="icon-seg mini">
+                <button className={H ? 'on' : ''} title="Yatay" onClick={() => tog('h', s)}>—</button>
+                <button className={Vv ? 'on' : ''} title="Dikey" onClick={() => tog('v', s)}>|</button>
+                <button className={pick?.s === s && pick.k === 'eq' ? 'on' : ''} title="Eşit boy: sonra ikinci kenar" onClick={() => pair('eq', s)}>=</button>
+                <button className={pick?.s === s && pick.k === 'par' ? 'on' : ''} title="Paralel: sonra ikinci kenar" onClick={() => pair('par', s)}>∥</button>
+                <button className={pick?.s === s && pick.k === 'perp' ? 'on' : ''} title="Dik: sonra ikinci kenar" onClick={() => pair('perp', s)}>⊥</button>
+              </div>
+              {L && <button className="ib" title="Boy kilidini kaldır" onClick={() => put(cons.filter(c => c !== L))}><X /></button>}
+            </div>; })}
+            {Array.from({ length: n }, (_, i) => { const a = cornerAngle(sub, i); if (a === null) return null; const A = has('ang', i);
+              return <div className="cons-row" key={'a' + i}><span className="cons-n">N{i + 1}</span><label className={'ifield' + (A ? ' on' : '')} title={`${i + 1}. köşenin açısı`}><span className="ax">∠</span><input type="number" step={1} min={1} max={179} value={Math.round(a * 10) / 10} onChange={e => setV('ang', i, +e.target.value)} /><i>°</i></label>{A && <button className="ib" title="Açı kilidini kaldır" onClick={() => put(cons.filter(c => c !== A))}><X /></button>}</div>; })}
+          </div>
+          {cons.filter(c => c.s2 !== undefined).map((c, k) => <div className="cons-tag" key={k}>{CONS_LABEL[c.k]}: K{c.s + 1} ↔ K{c.s2! + 1}<button className="ib" onClick={() => put(cons.filter(q => q !== c))}><X /></button></div>)}
+          {err > 0.01 && <p className="hint warn">Kısıtlar birbiriyle çelişiyor; birini kaldır.</p>}
+          {cons.length > 0 && <button className="wide" onClick={() => put([])}><Trash2 />Tüm kısıtları kaldır</button>}
+        </Card>;
+      })()}
       {sb && <Card id="xform" icon={<Move />} title="Dönüştür" hint="Ctrl+R: tekrarla">
         {selItems.length === 1 && !one.img && !one.text && one.subs.some(q => q.closed) && <><div className="sec-t">Köşeler</div><CornerPanel it={one} set={(f, rec = true) => applyTo(sel, f, rec)} /></>}
         <div className="sec-t">Konum ve boyut</div>

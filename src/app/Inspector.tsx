@@ -4,6 +4,7 @@ import type { Command, Node, EffectUse, Doc } from '../core/doc';
 import { num, type Num, type Vars } from '../core/expr';
 import { EFFECTS, SHAPES, SPLIT, type Field } from '../core/shapes';
 import { FontPicker } from './FontPicker';
+import { grayToT, LITHO_K, parseGray } from '../core/solidops';
 import { Tabs, Fold } from './Tabs';
 
 export const PALETTE = ['#ffffff', '#222222', '#8e8c99', '#e5484d', '#f5a524', '#f7d94c', '#30a46c', '#4f8cff', '#9b5de5', '#f4a6c8', '#8b5e3c', '#00b8d4'];
@@ -62,16 +63,33 @@ function Fields({ fields, values, vars, set }: { fields: Field[]; values: Record
   })}</>;
 }
 
+/** Litofanın arkadan ışıkta görünüşü (beyaz PLA, yaklaşık). */
+function LithoPreview({ data, node, vars }: { data: string; node: Node; vars: Vars }) {
+  const ref = useRef<HTMLCanvasElement>(null), g = (k: string, d: number) => { try { return num(node.params[k] ?? d, vars); } catch { return d; } };
+  const tmin = g('tmin', 0.8), tmax = g('tmax', 3), lith = node.params.mode !== 'relief';
+  useEffect(() => {
+    const c = ref.current; if (!c) return; let q; try { q = parseGray(data); } catch { return; }
+    c.width = q.w; c.height = q.h; const x = c.getContext('2d')!, img = x.createImageData(q.w, q.h), lo = Math.min(tmin, tmax), hi = Math.max(tmin, tmax);
+    for (let i = 0; i < q.v.length; i++) { const t = grayToT(q.v[i] / 255, lo, hi, lith), b = lith ? Math.exp(-LITHO_K * (t - lo)) : (t - lo) / ((hi - lo) || 1); img.data.set(lith ? [255 * b, 236 * b, 200 * b, 255] : [255 * b, 255 * b, 255 * b, 255], i * 4); }
+    x.putImageData(img, 0, 0);
+  }, [data, tmin, tmax, lith]);
+  return <canvas ref={ref} className="litho-prev" />;
+}
 export interface InspectorProps {
   node: Node; vars: Vars; run: Run; isTop: boolean; error?: string; dims: number[] | null; local: number[] | null;
   uniform: boolean; setUniform(v: boolean): void;
   onUngroup(): void; onVector(): void; onSplit(): void; onPins(): void; onTemplate(): void; onPaint(): void;
+  /** Uzman modu: açık mı, açtır, profil / yol düzenle, kenar seç. */
+  /** Resimden kabartma: gri ızgara verisi (ışıkta görünüm önizlemesi için). */
+  asset?: string;
+  expert: boolean; onExpert(): void; onProfile(key: 'svg' | 'svg2' | 'path'): void; onEdges(): void;
 }
 export function Inspector(p: InspectorProps) {
   const { node, vars, run } = p, up = (x: object) => run([{ op: 'update', id: node.id, ...x }]);
   const shape = SHAPES[node.type], fields = shape?.fields ?? [], main = fields.filter(f => !f.group), edge = fields.filter(f => f.group === 'edge');
   const fx = node.effects ?? [], setFx = (list: EffectUse[]) => up({ effects: list });
-  const canFx = Object.entries(EFFECTS).filter(([, e]) => !e.hidden && (!e.profileOnly || shape?.profile));
+  const canFx = Object.entries(EFFECTS).filter(([, e]) => !e.hidden && !e.pick && (p.expert || !e.expert) && (!e.profileOnly || shape?.profile));
+  const PROF: Record<string, [string, 'svg' | 'svg2' | 'path'][]> = { revolve: [['Profili düzenle', 'svg']], sweep: [['Profili düzenle', 'svg'], ['Yolu düzenle', 'path']], loft: [['Alt kesiti düzenle', 'svg'], ['Üst kesiti düzenle', 'svg2']] };
   const vec = (k: 'pos' | 'rot', label: string, unit: string) => <div className="grid3">{['X', 'Y', 'Z'].map((a, i) => <NumBox key={a} label={`${label} ${a}`} unit={unit} value={node[k][i]} vars={vars} onCommit={v => up({ [k]: node[k].map((o, j) => j === i ? v : o) })} />)}</div>;
   const sc = node.scale.map(x => { try { return num(x, vars); } catch { return 1; } });
   const setSize = (i: number, mm: number) => {
@@ -90,6 +108,11 @@ export function Inspector(p: InspectorProps) {
       <p className="hint">{node.mode === 'fused' ? 'Tek gövde: delikler kesilir, renkler birbirini keser.' : 'Birlikte hareket eder, parçalar ayrı kalır.'}</p>
       <button className="wide" onClick={p.onUngroup}><Ungroup />Grubu çöz</button>
     </Card>}
+    {node.type === 'heightmap' && p.asset && <Card id="litho" icon={<Eye />} title={node.params.mode === 'relief' ? 'Kabartma önizleme' : 'Işığa tutunca'} hint={node.params.mode === 'relief' ? 'açık renk yüksek' : 'baskının arkadan ışıkta görünüşü'}><LithoPreview data={p.asset} node={node} vars={vars} /><p className="hint">{node.params.mode === 'relief' ? 'Kabartmada açık renkler yüksek olur.' : 'Ekrandaki 3B görünüm litofanı kötü gösterir; gerçek görüntü arkadan ışık vurunca çıkar. Burada beyaz PLA için yaklaşık hâli var.'}</p></Card>}
+    {PROF[node.type] && <Card id="profile" icon={<PenTool />} title="Profil" hint="vektör düzenleyicide çizilir">
+      {p.expert ? PROF[node.type].map(([l, k]) => <button key={k} className="wide" onClick={() => p.onProfile(k)}><PenTool />{l}</button>)
+        : <><p className="hint">Bu şeklin profili Uzman modunda düzenlenir.</p><button className="wide" onClick={p.onExpert}><Wand2 />Uzman modunu aç</button></>}
+    </Card>}
     {main.some(f => f.kind !== 'svg' && f.kind !== 'asset') && <Card id="shape" icon={<Shapes />} title="Ölçüler" hint={shape?.cat === 'mech' ? 'mekanik parça' : 'şeklin kendi ayarları'}>
       <Fields fields={main} values={node.params} vars={vars} set={(k, v) => up({ params: { [k]: v } })} />
       {node.type === 'svg' && <p className="hint">Genişlik 0 ise çizimdeki gerçek ölçü kullanılır.</p>}
@@ -101,13 +124,16 @@ export function Inspector(p: InspectorProps) {
     </Card>}
     <Card id="fx" icon={<Sparkles />} title="Efektler" hint={fx.length ? `${fx.length} efekt` : 'balon, burgu, bükme…'}>
       <label className="fx-add"><Plus /><select value="" aria-label="Efekt ekle" onChange={e => { const t = e.target.value; if (t) { setFx([...fx, { type: t, params: {} }]); setOpenFx([...openFx, fx.length]); } }}><option value="">Efekt ekle…</option>{canFx.map(([k, e]) => <option key={k} value={k}>{e.label}</option>)}</select></label>
+      {p.expert && p.isTop && !node.hole && <button className="wide" onClick={p.onEdges}><Wand2 />Kenar yuvarlat / pah <small>kenarlara tıklayarak seç</small></button>}
       {!fx.length && <p className="hint">Balon, burgu, bükme, dizi gibi efektler nesneyi bozmadan üstüne eklenir; sonradan değiştirilir ya da kaldırılır.</p>}
       {fx.map((e, i) => { const d = EFFECTS[e.type]; return <Fold key={i} title={d.label} dim={e.off} open={openFx.includes(i)} onToggle={() => setOpenFx(openFx.includes(i) ? openFx.filter(x => x !== i) : [...openFx, i])} tools={<>
           <button className="ib" title={e.off ? 'Aç' : 'Kapat'} aria-label={e.off ? 'Aç' : 'Kapat'} onClick={() => setFx(fx.map((x, j) => j === i ? { ...x, off: !x.off } : x))}>{e.off ? <EyeOff /> : <Eye />}</button>
           <button className="ib" title="Önce uygula" aria-label="Önce uygula" disabled={!i} onClick={() => { const a = [...fx]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; setFx(a); }}><ArrowUp /></button>
           <button className="ib" title="Sonra uygula" aria-label="Sonra uygula" disabled={i === fx.length - 1} onClick={() => { const a = [...fx]; [a[i + 1], a[i]] = [a[i], a[i + 1]]; setFx(a); }}><ArrowDown /></button>
           <button className="ib" title="Kaldır" aria-label="Kaldır" onClick={() => { setFx(fx.filter((_, j) => j !== i)); setOpenFx(openFx.filter(x => x !== i).map(x => x > i ? x - 1 : x)); }}><Trash2 /></button></>}>
-        {!d.hidden && <Fields fields={d.fields} values={e.params} vars={vars} set={(k, v) => { const a = fx.map((x, j) => j === i ? { ...x, params: { ...x.params, [k]: v } } : x); return up({ effects: a }); }} />}
+        {!d.hidden && (!d.expert || p.expert) && <Fields fields={d.fields} values={e.params} vars={vars} set={(k, v) => { const a = fx.map((x, j) => j === i ? { ...x, params: { ...x.params, [k]: v } } : x); return up({ effects: a }); }} />}
+        {d.pick === 'edges' && p.expert && <p className="hint">{(() => { try { return `${JSON.parse(String(e.params.edges ?? '[]')).length} kenar. Başka kenar için yeniden “Kenar yuvarlat / pah”.`; } catch { return ''; } })()}</p>}
+        {!d.hidden && d.expert && !p.expert && <><p className="hint">Bu efekt Uzman modunda düzenlenir.</p><button className="wide" onClick={p.onExpert}><Wand2 />Uzman modunu aç</button></>}
         {d.hidden && <p className="hint">{d.hint}</p>}
       </Fold>; })}
       {!shape?.profile && <p className="hint">Pah efekti yalnız yazı, SVG, poligon, yıldız, kalp ve dilimde.</p>}

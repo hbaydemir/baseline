@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CheckCircle2, Info, AlertTriangle, XCircle, Upload, Minus, Square, ArrowDownToLine, ChevronUp, Scissors, Sun, Moon, Bot, Box, Brush, Circle, Cog, Copy, Cone, Cylinder, Diamond, Dices, Download, Eye, EyeOff, FilePlus2, FileUp, FolderOpen, Hexagon, Heart, LayoutTemplate, Magnet, Maximize, Move3d, Pentagon, PieChart, Pyramid, Redo2, RefreshCw, Rotate3d, Save, Scale3d, Shapes, Star, Torus, Trash2, Triangle, Type, Undo2, Wrench, Hammer, Nut, Ruler, DoorOpen, Package, TestTube2, Drill, Settings2, MousePointerClick, X, LifeBuoy, Gem, Sparkle, CircleDot, Lock, Columns2, Home, Egg, Earth, LoaderPinwheel } from 'lucide-react';
+import { CheckCircle2, Info, AlertTriangle, XCircle, Upload, Minus, Square, ArrowDownToLine, ChevronUp, Scissors, Sun, Moon, Bot, Box, Brush, Circle, Cog, Copy, Cone, Cylinder, Diamond, Dices, Download, Eye, EyeOff, FilePlus2, FileUp, FolderOpen, Hexagon, Heart, LayoutTemplate, Magnet, Maximize, Move3d, Pentagon, PieChart, Pyramid, Redo2, RefreshCw, Rotate3d, Save, Scale3d, Shapes, Star, Torus, Trash2, Triangle, Type, Undo2, Wrench, Hammer, Nut, Ruler, DoorOpen, Package, TestTube2, Drill, Settings2, MousePointerClick, X, LifeBuoy, Gem, Sparkle, CircleDot, Lock, Columns2, Home, Egg, Earth, LoaderPinwheel, GraduationCap, DraftingCompass, Spline, Layers, Image as ImageIcon, ArrowUpFromLine, ArrowDownToDot, ScanLine, Landmark } from 'lucide-react';
 import pkg from '../../package.json';
 import { apply, each, eulerOf, find, newDoc, parseDoc, serialize, type Command, type Doc, type Node, type V3 } from '../core/doc';
 import { num, resolveParams, type Vars } from '../core/expr';
@@ -20,9 +20,11 @@ import { Assistant } from './Panels';
 import { Library, type NewMeta } from './Templates';
 import { applyFields, tplPath } from '../core/template';
 import * as V from './vector';
+import { IcoCornerChamfer, IcoCornerRound } from './vecIcons';
 import * as os from './platform';
 
 const ICONS: Record<string, ReactNode> = {
+  revolve: <Rotate3d />, sweep: <Spline />, loft: <Layers />, heightmap: <ImageIcon />,
   box: <Box />, cylinder: <Cylinder />, sphere: <Circle />, hemisphere: <Earth />, cone: <Cone />, pyramid: <Pyramid />, roof: <Home />, roundRoof: <Egg />, torus: <Torus />, ringFlat: <CircleDot />, tube: <LifeBuoy />, wedge: <Triangle />,
   slice: <PieChart />, polygon: <Hexagon />, icosa: <Pentagon />, star: <Star />, star3d: <Sparkle />, heart: <Heart />, dice: <Dices />, diamond: <Gem />, paraboloid: <Diamond />, text: <Type />,
   gear: <Cog />, gearPair: <LoaderPinwheel />, hinge: <DoorOpen />, rail: <Columns2 />, boxLid: <Package />, bolt: <Wrench />, nut: <Nut />, screwHole: <Drill />, nutPocket: <Hexagon />, insertHole: <Hammer />, tolTest: <TestTube2 />,
@@ -50,7 +52,14 @@ export function App({ kernel }: { kernel: Kernel }) {
   const [hideIntro, setHideIntro] = useState(false), [renaming, setRenaming] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('translate');
   const [magnet, setMagnet] = useState(true), [symmetric, setSymmetric] = useState(false), [uniform, setUniform] = useState(false);
-  const [mode, setMode] = useState<'edit' | 'surface' | 'paint' | 'measure'>('edit');
+  const [mode, setMode] = useState<'edit' | 'surface' | 'paint' | 'measure' | 'edges'>('edit');
+  /** Uzman modu: ileri araçlar görünür (ücretsiz; yalnız temel kullanıcının kafası karışmasın diye gizli). Yapay zekâ her zaman hepsini kullanır. */
+  const [expert, setExpertState] = useState(() => { try { return localStorage.getItem('baseline-expert') === '1'; } catch { return false; } });
+  /** Yüzey modunda tıklanan yüze ne yapılacağı: çizim, dışarı çek, içeri it. */
+  const surfAction = useRef<'draw' | 'out' | 'in'>('draw');
+  /** Kenar seçimi: hangi nesne, kaç kenar seçili, ölçü ve biçim. */
+  const [edgeJob, setEdgeJob] = useState<{ id: string; r: number; kind: 'round' | 'chamfer' } | null>(null);
+  const [edgeCount, setEdgeCount] = useState(0);
   /** Yüzey seçimi: bütün düzgün yüzey ya da tek düz parça; keskin kenar açısı; Shift ile biriktirilen yüz sayısı. */
   const [surfSel, setSurfSel] = useState<'smooth' | 'facet'>(() => { try { return localStorage.getItem('surf.sel') === 'facet' ? 'facet' : 'smooth'; } catch { return 'smooth'; } });
   const [surfAngle, setSurfAngle] = useState(() => { try { return Number(localStorage.getItem('surf.angle')) || 30; } catch { return 30; } });
@@ -72,7 +81,7 @@ export function App({ kernel }: { kernel: Kernel }) {
   const dark = theme === 'dark' || (theme === 'system' && sysDark);
   const setTheme = (t: 'light' | 'dark') => { setThemeState(t); try { localStorage.setItem('baseline-theme', t); } catch { /* yok */ } };
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; vp.current?.setTheme(dark); }, [dark]);
-  const [pop, setPop] = useState<'basic' | 'mech' | null>(null);
+  const [pop, setPop] = useState<'basic' | 'mech' | 'expert' | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [vec, setVec] = useState<VecJob | null>(null);
   const [is2d, setIs2dState] = useState(false), [ever2d, setEver2d] = useState(false), [sketchGen, setSketchGen] = useState(0), [exp2d, setExp2d] = useState(false);
@@ -196,6 +205,8 @@ export function App({ kernel }: { kernel: Kernel }) {
   const importFiles = useCallback((files: { name: string; data: Uint8Array }[]) => {
     for (const f of files) {
       try {
+        if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name)) { void addImage(f); continue; }
+        if (/\.(step|stp)$/i.test(f.name)) { say('STEP açılıyor…'); void import('./stepImport').then(m => m.stepToStl(f.data)).then(stl => importFiles([{ name: f.name.replace(/\.(step|stp)$/i, '.stl'), data: stl }])).catch(e => say((e as Error).message, true)); continue; }
         if (/\.svg$/i.test(f.name)) { addShape('svg', { params: { svg: new TextDecoder().decode(f.data) }, name: f.name.replace(/\.svg$/i, '') }); continue; }
         if (/\.baseline$/i.test(f.name)) { const d = parseDoc(new TextDecoder().decode(f.data)); insertDoc(d.template ? applyFields(d, {}) : d, d.template?.name ?? f.name.replace(/\.baseline$/i, '')); continue; }
         if (!MODEL.test(f.name)) { say(`Desteklenmeyen dosya: ${f.name}`, true); continue; }
@@ -234,7 +245,7 @@ export function App({ kernel }: { kernel: Kernel }) {
       select: (id, add) => setSel(s => !id ? (add ? s : []) : add ? (s.includes(id) ? s.filter(x => x !== id) : [...s, id]) : [id]),
       moved: onMoved, surface: s => handlers.current.surface(s), paint: p => handlers.current.paint(p), menu: m => setCm3(m),
     });
-    v.onPicks = setSurfPicks; vp.current = v; v.setTheme(document.documentElement.dataset.theme === 'dark'); return () => { v.dispose(); vp.current = null; };
+    v.onPicks = setSurfPicks; v.onEdges = setEdgeCount; vp.current = v; v.setTheme(document.documentElement.dataset.theme === 'dark'); return () => { v.dispose(); vp.current = null; };
   }, [onMoved]);
   useEffect(() => { const v = vp.current; if (!v) return; v.tool = tool; v.magnet = magnet; v.symmetric = symmetric; v.uniform = uniform; v.brush = brush; v.surfSel = surfSel; v.surfAngle = surfAngle; v.setMode(mode); if (v.overhang !== overhang) v.setOverhang(overhang); v.update(built, mode === 'edit' ? sel : []); }, [built, sel, tool, magnet, symmetric, uniform, mode, brush, overhang, surfSel, surfAngle]);
 
@@ -261,6 +272,9 @@ export function App({ kernel }: { kernel: Kernel }) {
   const surfVec = (n: Node): { items: V.Item[]; surf: Surface } | null => { try { return n.vec ? JSON.parse(n.vec) : null; } catch { return null; } };
   /** Aynı silindir mi: yarıçap, eksen yönü ve eksen çizgisi aynı (sarılmış çizimi yeniden düzenlemek için). */
   const sameCyl = (q: Surface, s: Surface) => {
+    if ((q.wrap!.kind ?? 'cyl') !== (s.wrap!.kind ?? 'cyl')) return false;
+    if (s.wrap!.kind === 'cone') return !!q.wrap!.apex && !!s.wrap!.apex && Math.hypot(...q.wrap!.apex.map((x, i) => x - s.wrap!.apex![i])) < 0.3 && Math.abs((q.wrap!.a ?? 0) - (s.wrap!.a ?? 0)) < 0.01;
+    if (s.wrap!.kind === 'sphere') { const cq = q.origin.map((o, i) => o - q.n[i] * q.wrap!.r), cs = s.origin.map((o, i) => o - s.n[i] * s.wrap!.r); return Math.abs(q.wrap!.r - s.wrap!.r) < 0.3 && Math.hypot(...cq.map((x, i) => x - cs[i])) < 0.3; }
     if (Math.abs(q.wrap!.r - s.wrap!.r) > 0.3) return false;
     const ax = s.y, d = Math.abs(q.y[0] * ax[0] + q.y[1] * ax[1] + q.y[2] * ax[2]); if (d < 0.999) return false;
     const pq = q.origin.map((o, i) => o - q.n[i] * q.wrap!.r), ps = s.origin.map((o, i) => o - s.n[i] * s.wrap!.r), w = pq.map((x, i) => x - ps[i]), along = w[0] * ax[0] + w[1] * ax[1] + w[2] * ax[2];
@@ -279,7 +293,7 @@ export function App({ kernel }: { kernel: Kernel }) {
     const prev = old.map(surfVec).filter((v): v is { items: V.Item[]; surf: Surface } => !!v);
     if (prev.length) { V.bumpId(prev.flatMap(v => v.items)); const o = old[0], h = num(o.params.h ?? 1, vars); setDecal({ kind: o.hole ? 'cut' : 'raise', depth: r3(Math.max(0.2, o.hole ? h - 0.6 : h - 0.2)) }); }
     setVec({
-      title: s.wrap ? `Yüzeye sar: ${host.name} · ${s.wrap.full ? 'çevre' : 'yay'} ${r3(s.wrap.arc * s.wrap.r)} mm (Ø${r3(s.wrap.r * 2)})` : `Yüzeye çiz: ${host.name}`, guide: s.outline,
+      title: s.wrap?.kind === 'cone' ? `Koniye sar: ${host.name}` : s.wrap?.kind === 'sphere' ? `Küreye sar: ${host.name} (Ø${r3(s.wrap.r * 2)})` : s.wrap ? `Yüzeye sar: ${host.name} · ${s.wrap.full ? 'çevre' : 'yay'} ${r3(s.wrap.arc * s.wrap.r)} mm (Ø${r3(s.wrap.r * 2)})` : `Yüzeye çiz: ${host.name}`, guide: s.outline,
       items: prev.length ? prev.flatMap(v => v.items.map(it => ({ ...it, id: V.newId() }))) : pendingSurface.current ? centerOn(pendingSurface.current, s.outline) : [],
       to2d: its => sendTo2d(its, s.outline, host.name),
       save: (svg, items) => {
@@ -288,7 +302,9 @@ export function App({ kernel }: { kernel: Kernel }) {
         const depth = decalRef.current.depth, cut = decalRef.current.kind === 'cut', embed = cut ? depth : 0.2, h = cut ? depth + 0.6 : depth + embed;
         const pos = s.origin.map((o, i) => r3(o - N[i] * embed)) as V3;
         const effects = [];
-        if (s.wrap) effects.push({ type: 'wrap', params: { r: r3(s.wrap.r), e: r3(embed) } }); // silindir: açılmış çizim etrafına sarılır
+        if (s.wrap?.kind === 'cone') effects.push({ type: 'coneWrap', params: { g: JSON.stringify({ s: r3(s.wrap.s!), a: Math.round(s.wrap.a! * 1e6) / 1e6, sg: s.wrap.sg, e: r3(embed) }) } });
+        else if (s.wrap?.kind === 'sphere') effects.push({ type: 'sphereWrap', params: { r: r3(s.wrap.r), e: r3(embed) } });
+        else if (s.wrap) effects.push({ type: 'wrap', params: { r: r3(s.wrap.r), e: r3(embed) } }); // silindir: açılmış çizim etrafına sarılır
         else if (!s.flat) { // eğri yüzey: çizimin altındaki yüzey yüksekliği
           const nx = 24, ny = 24, x0 = b.x0, x1 = b.x1, y0 = -b.y1, y1 = -b.y0, dx = (x1 - x0) / (nx - 1) || 1, dy = (y1 - y0) / (ny - 1) || 1, pts: [number, number][] = [];
           for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) pts.push([x0 + i * dx, y0 + j * dy]);
@@ -313,11 +329,87 @@ export function App({ kernel }: { kernel: Kernel }) {
       },
     });
   };
-  handlers.current.surface = (s: Surface) => { const old = decalsOn(s), first = old.map(surfVec).find(Boolean); openSurface(first ? first.surf : s, old); };
+  handlers.current.surface = (s: Surface) => { if (surfAction.current !== 'draw') { const a = surfAction.current; surfAction.current = 'draw'; setMode('edit'); pushFace(s, a); return; } const old = decalsOn(s), first = old.map(surfVec).find(Boolean); openSurface(first ? first.surf : s, old); };
   handlers.current.paint = p => {
     const n = docRef.current.nodes.find(x => x.id === p.id); if (!n) return;
     const st: Stroke = { pts: p.pts, n: p.n, r: r3(p.r), color: paintColor };
     run([{ op: 'update', id: n.id, paint: [...(n.paint ?? []), st] }]);
+  };
+  const setExpert = (v: boolean) => { setExpertState(v); try { localStorage.setItem('baseline-expert', v ? '1' : '0'); } catch { /* yok */ } say(v ? 'Uzman modu açık: döndürme, süpürme, geçiş, kenar yuvarlatma, et kalınlığı ve diş açma araçları göründü' : 'Uzman modu kapalı; uzman araçlarıyla yapılmış nesneler yine görünür'); };
+  useEffect(() => { if (mode !== 'edges' || !edgeJob) return; const n = vp.current?.startEdges(edgeJob.id) ?? 0; if (!n) say('Bu nesnede keskin kenar bulunamadı', true); }, [mode, edgeJob?.id, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Kenar seç: yalnız en üst düzey nesnelerde (efekt nesnenin kendi ekseninde saklanır). */
+  const startEdges = (id?: string) => {
+    const t = id ?? sel[0]; if (!t || !doc.nodes.some(n => n.id === t)) { say('Önce bir nesne seç (grubun içindeki parça değil, en üstteki nesne)', true); return; }
+    setEdgeJob(j => ({ id: t, r: j?.r ?? 1, kind: j?.kind ?? 'round' })); setMode('edges');
+  };
+  const applyEdges = () => {
+    const j = edgeJob, ch = vp.current?.edgeSelection() ?? []; if (!j || !ch.length) { say('Önce kenarlara tıkla', true); return; }
+    const n = find(docRef.current.nodes, j.id)?.node; if (!n) return;
+    const edges = JSON.stringify(ch.map(c => ({ closed: c.closed, pts: c.pts.map(p => p.map(x => Math.round(x * 1e4) / 1e4)) })));
+    if (run([{ op: 'update', id: n.id, effects: [...(n.effects ?? []), { type: 'fillet', params: { r: j.r, kind: j.kind, edges } }] }])) { setMode('edit'); say(`${ch.length} kenar ${j.kind === 'chamfer' ? 'pah kırıldı' : 'yuvarlatıldı'}; ölçüyü sağ panelden değiştirebilirsin`); }
+  };
+  /** Düz yüzü dışarı çek / içeri it: yüzün kendi şekliyle prizma eklenir ya da oyulur (sonra yüksekliği değişir). */
+  const pushFace = (s: Surface, act: 'out' | 'in') => {
+    if (!s.flat || s.wrap) { say('Yalnız düz yüzler itilip çekilebilir', true); return; }
+    const host = find(docRef.current.nodes, s.id)?.node; if (!host) return;
+    const N = s.n, M = [[s.x[0], s.y[0], N[0]], [s.x[1], s.y[1], N[1]], [s.x[2], s.y[2], N[2]]], rot = eulerOf(M).map(r3) as V3, d = act === 'out' ? 5 : 2;
+    const pos = s.origin.map((o, i) => r3(act === 'out' ? o - N[i] * 0.01 : o - N[i] * d)) as V3;
+    const svg = `<svg><path d="${V.joinOutline(s.outline)}"/></svg>`;
+    try {
+      const r = apply(docRef.current, [{ op: 'add', type: 'svg', name: act === 'out' ? 'Çekilen yüz' : 'İtilen yüz', params: { svg, width: 0, h: r3(d + 0.01) }, pos, rot, hole: act === 'in', color: act === 'in' ? '' : host.color }], kernel.bounds), id = r.created[0];
+      const top = docRef.current.nodes.some(n => n.id === s.id), g = top ? apply(r.doc, [{ op: 'group', ids: [s.id, id], mode: 'fused', name: host.name }]) : r;
+      commit(g.doc); setSel([id]); say(`Yüz ${act === 'out' ? 'dışarı çekildi' : 'içeri itildi'} (${d} mm). Miktarı sağ paneldeki Yükseklik ile değiştir`);
+    } catch (e) { say((e as Error).message, true); }
+  };
+  /** Silindir yüzüne diş aç: dışta mil dişi, içte (delikte) somun dişi; ayarları sağ panelde. */
+  const threadAt = () => {
+    const c = vp.current?.cylinderAtMenu(); if (!c) { say('Diş için silindir biçimli bir yüze (mil ya da delik) sağ tıkla', true); return; }
+    const host = find(docRef.current.nodes, c.id)?.node; if (!host) return;
+    const nominal = c.inner ? c.r * 2 / 0.85 : c.r * 2, ISO = [[2, 0.4], [2.5, 0.45], [3, 0.5], [4, 0.7], [5, 0.8], [6, 1], [8, 1.25], [10, 1.5], [12, 1.75], [14, 2], [16, 2], [18, 2.5], [20, 2.5], [22, 2.5], [24, 3], [27, 3], [30, 3.5], [36, 4], [42, 4.5], [48, 5], [56, 5.5], [64, 6]];
+    const pitch = ISO.reduce((a, b) => Math.abs(b[0] - nominal) < Math.abs(a[0] - nominal) ? b : a)[1], d = r3(c.inner ? c.r * 2 + 1.2 * pitch : c.r * 2);
+    const Z = c.axis, X = Math.abs(Z[2]) < 0.9 ? [Z[1], -Z[0], 0] : [1, 0, 0], xl = Math.hypot(X[0], X[1], X[2]), Xn = X.map(v => v / xl), Y = [Z[1] * Xn[2] - Z[2] * Xn[1], Z[2] * Xn[0] - Z[0] * Xn[2], Z[0] * Xn[1] - Z[1] * Xn[0]];
+    const rot = eulerOf([[Xn[0], Y[0], Z[0]], [Xn[1], Y[1], Z[1]], [Xn[2], Y[2], Z[2]]]).map(r3) as V3, pos = c.center.map((o, i) => r3(o + Z[i] * c.z0)) as V3;
+    try {
+      const r = apply(docRef.current, [{ op: 'add', type: 'threadCut', name: c.inner ? 'İç diş' : 'Dış diş', params: { d, pitch, len: r3(c.z1 - c.z0), mode: c.inner ? 'internal' : 'external' }, pos, rot, hole: true }], kernel.bounds), id = r.created[0];
+      const top = docRef.current.nodes.some(n => n.id === c.id), g = top ? apply(r.doc, [{ op: 'group', ids: [c.id, id], mode: 'fused', name: host.name }]) : r;
+      commit(g.doc); setSel([id]); say(`${c.inner ? 'İç' : 'Dış'} diş açıldı: Ø${d} mm, adım ${pitch} mm. Ayarları sağ panelden değiştir`);
+    } catch (e) { say((e as Error).message, true); }
+  };
+  /** Seçili nesnenin altına kaide: kareye yakın tabanda yuvarlak, değilse köşeleri yuvarlatılmış kutu. */
+  const addBase = (id: string) => {
+    const b = bounds(id); if (!b) return; const w = b.max[0] - b.min[0], d = b.max[1] - b.min[1], cx = (b.max[0] + b.min[0]) / 2, cy = (b.max[1] + b.min[1]) / 2, round = Math.abs(w - d) < Math.max(w, d) * 0.15;
+    const base: Command = round ? { op: 'add', type: 'cylinder', name: 'Kaide', params: { dia: r3(Math.max(w, d) + 8), top: r3(Math.max(w, d) + 8), h: 3, edge: 0.8 }, pos: [r3(cx), r3(cy), r3(b.min[2] - 3)], color: '#222222' } : { op: 'add', type: 'box', name: 'Kaide', params: { w: r3(w + 8), d: r3(d + 8), h: 3, r: 3, edge: 0.8 }, pos: [r3(cx), r3(cy), r3(b.min[2] - 3)], color: '#222222' };
+    try { const r = apply(docRef.current, [base], kernel.bounds), g = apply(r.doc, [{ op: 'group', ids: [r.created[0], id], mode: 'fused', name: 'Kaideli' }]); commit(g.doc); setSel(g.created); say('Kaide eklendi; ölçüsünü grubun içinden seçip değiştirebilirsin'); } catch (e) { say((e as Error).message, true); }
+  };
+  /** Resim → gri tonlu ızgara (en çok 240 px) → kabartma / litofan. */
+  const addImage = async (f: { name: string; data: Uint8Array }) => {
+    try {
+      // 480 px (80 mm'de ~0,17 mm / piksel); adım adım yarıya küçültme: keskin ama tırtıksız
+      const bmp = await createImageBitmap(new Blob([f.data as BlobPart])), k = Math.min(1, 480 / Math.max(bmp.width, bmp.height)), w = Math.max(2, Math.round(bmp.width * k)), h = Math.max(2, Math.round(bmp.height * k));
+      let src: CanvasImageSource = bmp, sw = bmp.width, sh = bmp.height;
+      while (sw / 2 >= w * 1.5) { const c2 = document.createElement('canvas'); c2.width = Math.round(sw / 2); c2.height = Math.round(sh / 2); const x2 = c2.getContext('2d')!; x2.imageSmoothingQuality = 'high'; x2.drawImage(src, 0, 0, c2.width, c2.height); src = c2; sw = c2.width; sh = c2.height; }
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const cx = cv.getContext('2d')!; cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.imageSmoothingQuality = 'high'; cx.drawImage(src, 0, 0, w, h);
+      const px = cx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) g[i] = Math.round(px[i * 4] * 0.299 + px[i * 4 + 1] * 0.587 + px[i * 4 + 2] * 0.114);
+      // kontrast: en koyu %1 siyah, en açık %1 beyaz olacak şekilde ger
+      const hist = new Array(256).fill(0); g.forEach(v => hist[v]++); let lo = 0, hi = 255, acc = 0; while (lo < 254 && (acc += hist[lo]) < g.length * 0.01) lo++; acc = 0; while (hi > lo + 1 && (acc += hist[hi]) < g.length * 0.01) hi--;
+      for (let i = 0; i < g.length; i++) g[i] = Math.max(0, Math.min(255, Math.round((g[i] - lo) * 255 / (hi - lo))));
+      let bin = ''; for (let i = 0; i < g.length; i += 0x8000) bin += String.fromCharCode(...g.subarray(i, i + 0x8000));
+      const asset = `img${Date.now().toString(36)}`, r = apply(docRef.current, [{ op: 'asset', id: asset, data: `gray:${w}:${h}:${btoa(bin)}` }, { op: 'add', type: 'heightmap', name: f.name.replace(/\.[^.]+$/, ''), params: { asset, w: 80 } }], kernel.bounds);
+      commit(r.doc); setSel(r.created); placeNew(r.created); say('Resimden litofan yapıldı. Kabartma, kalınlık ve genişlik sağ panelde');
+    } catch (e) { say(`Resim okunamadı: ${(e as Error).message}`, true); }
+  };
+  /** Uzman şeklinin profilini / yolunu vektör düzenleyicide aç. */
+  const editProfile = (node: Node, key: 'svg' | 'svg2' | 'path') => {
+    const vk = key === 'svg' ? 'vec' : 'vec2', def = SHAPES[node.type].fields.find(f => f.key === key)!.def;
+    let items: V.Item[] = [];
+    try { const raw = String(node.params[vk] ?? ''); items = raw ? JSON.parse(raw) : loadItems(String(node.params[key] ?? def), 0); V.bumpId(items); } catch { items = loadItems(String(node.params[key] ?? def), 0); }
+    const cross = 'M-60 0L60 0M0 -60L0 60', info: Record<string, [string, string, string]> = {
+      revolve: ['Profil', 'M0 -400L0 400M-30 0L400 0', 'Kesik dikey çizgi dönme ekseni: profili eksenin sağına çiz (sağa uzaklık = yarıçap). Yatay çizgi taban.'],
+      sweep: key === 'path' ? ['Yol', cross, 'Yolu kalem ya da şekil araçlarıyla çiz (üstten görünüş). İlk çizgi kullanılır; kapalı şekil halka yapar.'] : ['Profil', cross, 'Profil, artı işaretinin ortası yolun üstünde olacak şekilde yol boyunca taşınır. Yukarısı Z yönü.'],
+      loft: [key === 'svg' ? 'Alt kesit' : 'Üst kesit', cross, 'Alt ve üst kesit artı işaretinin ortasına göre hizalanır. Kesitler arasındaki geçiş kendiliğinden oluşur.'],
+    };
+    const [what, guide, hint] = info[node.type] ?? ['Profil', cross, ''];
+    setVec({ title: `${what}: ${node.name}`, items, guide, hint, save: (svg, its) => { if (run([{ op: 'update', id: node.id, params: { [key]: svg, [vk]: JSON.stringify(its.map(({ img: _i, ...it }) => it)) } }])) { setVec(null); say(`${what} güncellendi`); } } });
   };
   /** Seçili nesneyi vektör düzenleyicide aç. */
   const editVector = (node: Node) => {
@@ -375,7 +467,7 @@ export function App({ kernel }: { kernel: Kernel }) {
   };
   const remove = () => { if (sel.length && run([{ op: 'remove', ids: sel.filter(id => !sel.some(o => o !== id && inside(doc, o, id))) }])) setSel([]); };
   const group = (mode: 'linked' | 'fused') => run([{ op: 'group', ids: sel, mode }], true);
-  const importPick = async () => importFiles(await os.pickBytes('.stl,.obj,.3mf,.svg,.baseline'));
+  const importPick = async () => importFiles(await os.pickBytes('.stl,.obj,.3mf,.step,.stp,.svg,.png,.jpg,.jpeg,.baseline'));
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = e => {
     if (vec || (e.target as HTMLElement).closest('input,textarea,select,dialog')) return;
@@ -403,6 +495,7 @@ export function App({ kernel }: { kernel: Kernel }) {
   const sideCard = <div className="sidecard">
     <button className="sc-row" onClick={() => setDialog('ai')}><Bot /><span>Yapay zekâ</span></button>
     <button className="sc-row" onClick={() => setTheme(dark ? 'light' : 'dark')} title="Temayı değiştir">{dark ? <Moon /> : <Sun />}<span>{dark ? 'Dark' : 'Light'}</span><i className={dark ? 'sc-sw on' : 'sc-sw'} /></button>
+    <button className="sc-row" onClick={() => setExpert(!expert)} title="İleri düzey araçlar (ücretsiz): döndürme, süpürme, geçiş, kenar yuvarlatma, et kalınlığı, diş açma"><GraduationCap /><span>Uzman modu</span><i className={expert ? 'sc-sw on' : 'sc-sw'} /></button>
     <div className="sc-row sc-ver"><RefreshCw /><span>v{pkg.version}{upd && <small>Yeni: v{upd.version}</small>}</span><button className={upd ? 'tb primary sc-up' : 'tb sc-up'} onClick={() => setDialog('update')}>{upd ? 'Güncelle' : 'Denetle'}</button></div>
   </div>;
 
@@ -451,7 +544,13 @@ export function App({ kernel }: { kernel: Kernel }) {
         return <div className="dimstrip">{sel.length > 1 && <span className="ds-n">{sel.length} nesne · toplam</span>}<span><em>En</em> {f(hi[0] - lo[0])}</span><span><em>Boy</em> {f(hi[1] - lo[1])}</span><span><em>Yükseklik</em> {f(hi[2] - lo[2])} mm</span><span className="ds-pos">X {f((lo[0] + hi[0]) / 2)} · Y {f((lo[1] + hi[1]) / 2)}</span></div>; })()}
       <div className="dock" onClick={e => e.stopPropagation()}>
         {pop && <div className="pop" role="dialog">
-          {pop === 'basic' || pop === 'mech' ? <><b>{pop === 'basic' ? 'Şekiller' : 'Mekanik parçalar'}</b><div className="shapes">{Object.entries(SHAPES).filter(([, s]) => s.cat === pop).map(([t, s]) => <button key={t} title={s.label} onClick={() => { addShape(t); setPop(null); }}>{PICS[t] ? <img className="spic" src={PICS[t]} alt="" draggable={false} /> : ICONS[t] ?? <Box />}<span>{s.label}</span></button>)}</div></> : null}
+          {pop === 'basic' || pop === 'mech' ? <><b>{pop === 'basic' ? 'Şekiller' : 'Mekanik parçalar'}</b><div className="shapes">{Object.entries(SHAPES).filter(([, s]) => s.cat === pop).map(([t, s]) => <button key={t} title={s.label} onClick={() => { setPop(null); if (t === 'heightmap') void os.pickBytes('.png,.jpg,.jpeg,.webp,.bmp').then(fs => fs.forEach(f => void addImage(f))); else addShape(t); }}>{PICS[t] ? <img className="spic" src={PICS[t]} alt="" draggable={false} /> : ICONS[t] ?? <Box />}<span>{s.label}</span></button>)}</div></> : pop === 'expert' ? <><b>Uzman araçları</b><div className="shapes">{Object.entries(SHAPES).filter(([, s]) => s.cat === 'expert').map(([t, s]) => <button key={t} title={s.label} onClick={() => { setPop(null); addShape(t); }}>{PICS[t] ? <img className="spic" src={PICS[t]} alt="" draggable={false} /> : ICONS[t] ?? <Box />}<span>{s.label}</span></button>)}</div>
+            <div className="xtools">
+              <button onClick={() => { setPop(null); startEdges(); }} disabled={!sel.length}><ScanLine /><span>Kenar yuvarlat / pah<small>seçili nesnenin kenarlarına tıkla</small></span></button>
+              <button onClick={() => { setPop(null); surfAction.current = 'out'; setSel([]); setMode('surface'); }}><ArrowUpFromLine /><span>Yüzeyi dışarı çek<small>düz bir yüze tıkla</small></span></button>
+              <button onClick={() => { setPop(null); surfAction.current = 'in'; setSel([]); setMode('surface'); }}><ArrowDownToDot /><span>Yüzeyi içeri it<small>düz bir yüze tıkla</small></span></button>
+              <p className="hint">Et kalınlığı ve gyroid kafes: nesneyi seç, sağ panelde Efektler. Diş açmak için silindir yüzüne (mil ya da delik) sağ tıkla.</p>
+            </div></> : null}
         </div>}
         <D t="Geri al (Ctrl+Z)" off={!past.current.length} on={() => step(past, future)}><Undo2 /></D>
         <D t="Yinele (Ctrl+Y)" off={!future.current.length} on={() => step(future, past)}><Redo2 /></D>
@@ -472,6 +571,7 @@ export function App({ kernel }: { kernel: Kernel }) {
         <i />
         <D t="Şekiller" active={pop === 'basic'} on={() => setPop(pop === 'basic' ? null : 'basic')}><Shapes /><ChevronUp className="up" /></D>
         <D t="Mekanik parçalar" active={pop === 'mech'} on={() => setPop(pop === 'mech' ? null : 'mech')}><Cog /><ChevronUp className="up" /></D>
+        {expert && <D t="Uzman araçları" active={pop === 'expert'} on={() => setPop(pop === 'expert' ? null : 'expert')}><DraftingCompass /><ChevronUp className="up" /></D>}
         <i />
         <D t="Boya" active={mode === 'paint'} on={() => setMode(mode === 'paint' ? 'edit' : 'paint')}><Brush /></D>
         <D t="Ölç (M)" active={mode === 'measure'} on={() => setMode(mode === 'measure' ? 'edit' : 'measure')}><Ruler /></D>
@@ -481,7 +581,7 @@ export function App({ kernel }: { kernel: Kernel }) {
       </div>
       {mode === 'measure' && <div className="banner"><b>Ölç</b><span>İki noktaya tıkla; köşeye ve kenar ortasına yapışır (Shift: serbest). Yeni ölçü için tekrar tıkla.</span><button onClick={() => { setMode('edit'); setTimeout(() => setMode('measure'), 0); }}>Temizle</button><button className="ib" aria-label="Kapat" onClick={() => setMode('edit')}><X /></button></div>}
       {mode === 'surface' && <div className="banner">
-        <b>Bir yüze tıkla</b>
+        <b>{surfAction.current === 'out' ? 'Dışarı çekilecek düz yüze tıkla' : surfAction.current === 'in' ? 'İçeri itilecek düz yüze tıkla' : 'Bir yüze tıkla'}</b>
         <div className="icon-seg surf-seg" role="group" aria-label="Yüzey seçimi">
           <button className={surfSel === 'smooth' ? 'on' : ''} title="Keskin kenara kadar bütün yüzey (silindirin yanı tek parça; silindirse etrafına sarılır)" onClick={() => setSurfSel('smooth')}><Cylinder /><span>Tüm yüzey</span></button>
           <button className={surfSel === 'facet' ? 'on' : ''} title="Yalnız tıkladığın düz parça" onClick={() => setSurfSel('facet')}><Square /><span>Tek parça</span></button>
@@ -489,7 +589,19 @@ export function App({ kernel }: { kernel: Kernel }) {
         {surfSel === 'smooth' && <label className="ifield surf-ang" title="Bu açıdan keskin kenarda yüzey biter (küçük: daha çok bölünür, büyük: yuvarlatılmış kenarları da alır)"><span className="ax">∠</span><input type="number" min={5} max={89} step={5} value={surfAngle} onChange={e => setSurfAngle(Math.max(5, Math.min(89, +e.target.value || 30)))} /><i>°</i></label>}
         <span>{surfPicks ? `${surfPicks} yüz seçili. Shift + tık: ekle / çıkar.` : 'Shift + tık: birden çok yüz seç. Silindirde çizim etrafına sarılır.'}</span>
         {surfPicks > 0 && <button className="tb primary" onClick={() => vp.current?.surfacePicks()}>Seçilenlere çiz</button>}
-        <button className="ib" aria-label="Vazgeç" onClick={() => { pendingSurface.current = null; vp.current?.clearPicks(); setMode('edit'); }}><X /></button>
+        <button className="ib" aria-label="Vazgeç" onClick={() => { pendingSurface.current = null; surfAction.current = 'draw'; vp.current?.clearPicks(); setMode('edit'); }}><X /></button>
+      </div>}
+      {mode === 'edges' && edgeJob && <div className="banner">
+        <b>Kenar seç</b>
+        <div className="icon-seg surf-seg" role="group" aria-label="Biçim">
+          <button className={edgeJob.kind === 'round' ? 'on' : ''} onClick={() => setEdgeJob({ ...edgeJob, kind: 'round' })}><IcoCornerRound /><span>Yuvarlat</span></button>
+          <button className={edgeJob.kind === 'chamfer' ? 'on' : ''} onClick={() => setEdgeJob({ ...edgeJob, kind: 'chamfer' })}><IcoCornerChamfer /><span>Pah</span></button>
+        </div>
+        <label className="ifield surf-ang" title={edgeJob.kind === 'round' ? 'Yarıçap' : 'Pah ölçüsü'}><span className="ax">{edgeJob.kind === 'round' ? 'R' : '∠'}</span><input type="number" min={0.1} step={0.5} value={edgeJob.r} onChange={e => setEdgeJob({ ...edgeJob, r: Math.max(0.05, +e.target.value || 1) })} /><i>mm</i></label>
+        <span>{edgeCount ? `${edgeCount} kenar seçili. Tekrar tıkla: bırak.` : 'Kenar çizgilerine tıkla: seçilir (turuncu).'}</span>
+        <button className="tb" onClick={() => vp.current?.selectAllEdges(edgeCount === 0)}>{edgeCount ? 'Temizle' : 'Tümünü seç'}</button>
+        <button className="tb primary" disabled={!edgeCount} onClick={applyEdges}>Uygula</button>
+        <button className="ib" aria-label="Kapat" onClick={() => setMode('edit')}><X /></button>
       </div>}
       {paintTarget && <div className="banner">
         <b>Boya</b>
@@ -506,7 +618,7 @@ export function App({ kernel }: { kernel: Kernel }) {
           dims={(() => { const b = bounds(node.id); return b ? [0, 1, 2].map(i => b.max[i] - b.min[i]) : null; })()} local={doc.nodes.includes(node) ? localDims(node.id) : null}
           uniform={uniform} setUniform={setUniform}
           onUngroup={() => { const kids = node.children!.map(c => c.id); if (run([{ op: 'ungroup', id: node.id }])) setSel(kids); }}
-          onVector={() => editVector(node)} onSplit={() => startSplit(node)} onPins={() => editPins(node)} onTemplate={() => { setTplName(node.name); setDialog('library'); }} onPaint={() => setMode('paint')} />
+          onVector={() => editVector(node)} onSplit={() => startSplit(node)} onPins={() => editPins(node)} onTemplate={() => { setTplName(node.name); setDialog('library'); }} onPaint={() => setMode('paint')} asset={doc.assets?.[String(node.params.asset ?? '')]} expert={expert} onExpert={() => setExpert(true)} onProfile={k => editProfile(node, k)} onEdges={() => startEdges(node.id)} />
           : <DocPanel doc={doc} vars={vars} run={run} />}
     </aside>
     {dialog && <Modal wide={dialog === 'assist' || dialog === 'library'} close={() => setDialog(null)} title={{ export: 'Dışa aktar', ai: 'Yapay zekâ bağlantısı', update: 'Güncellemeler', assist: 'Baskı asistanı', library: 'Şablon yöneticisi', which: 'Belgeyi aç', save: 'Kaydet' }[dialog]}>
@@ -526,8 +638,8 @@ export function App({ kernel }: { kernel: Kernel }) {
       {dialog === 'assist' && <Assistant built={built} overhang={overhang} setOverhang={setOverhang} />}
       {dialog === 'library' && <Library insert={insertDoc} importFile={(n, d) => { importFiles([{ name: n, data: d }]); setDialog(null); }} say={say} saveCurrent={saveTemplate} createName={tplName} hasScene={doc.nodes.length > 0} />}
     </Modal>}
-    {vec && <VectorEditor kernel={kernel} title={vec.title} initial={vec.items} guide={vec.guide} note={vec.hint} onSave={vec.save} onSendTo2d={vec.to2d} api={sapi} onClose={() => setVec(null)} decal={vec.to2d ? decal : undefined} onDecal={setDecal} />}
-    {ever2d && <VectorEditor key={sketchGen} kernel={kernel} title="" initial={[]} onClose={() => setIs2d(false)} free={{
+    {vec && <VectorEditor expert={expert} kernel={kernel} title={vec.title} initial={vec.items} guide={vec.guide} note={vec.hint} onSave={vec.save} onSendTo2d={vec.to2d} api={sapi} onClose={() => setVec(null)} decal={vec.to2d ? decal : undefined} onDecal={setDecal} />}
+    {ever2d && <VectorEditor expert={expert} key={sketchGen} kernel={kernel} title="" initial={[]} onClose={() => setIs2d(false)} free={{
       sketch: (docRef.current.sketch as Sketch | undefined) ?? null, hidden: !is2d, api: vapi, onChange: onSketch, footer: sideCard,
       onToSurface: its => { if (!its.length) return; pendingSurface.current = its; setIs2d(false); setMode('surface'); say('Çizimi oturtmak için 3D modelde bir yüze tıkla'); },
       onInsert: (svgText, its, sk) => {
@@ -543,6 +655,13 @@ export function App({ kernel }: { kernel: Kernel }) {
         <button onClick={() => { setCm3(null); vp.current?.surfaceAtMenu('smooth'); }} disabled={!vp.current?.hasMenuFace()}>Yüzeye çiz<small>tüm yüzey; silindirse etrafına sarılır</small></button>
         <button onClick={() => { setCm3(null); vp.current?.surfaceAtMenu('facet'); }} disabled={!vp.current?.hasMenuFace()}>Yüzeye çiz: tek parça<small>yalnız tıkladığın düz parça</small></button>
         <button onClick={() => { setCm3(null); setSel([]); setMode('surface'); }}>Yüzey seç…<small>Shift + tık ile birden çok yüz</small></button><i />
+        {expert && <>
+          <button onClick={() => { setCm3(null); startEdges(cm3.id!); }} disabled={!doc.nodes.some(n => n.id === cm3.id)}>Kenar yuvarlat / pah…<small>kenarlara tıkla</small></button>
+          <button onClick={() => { setCm3(null); surfAction.current = 'out'; vp.current?.surfaceAtMenu('facet'); }} disabled={!vp.current?.hasMenuFace()}>Yüzeyi dışarı çek<small>bu düz yüz</small></button>
+          <button onClick={() => { setCm3(null); surfAction.current = 'in'; vp.current?.surfaceAtMenu('facet'); }} disabled={!vp.current?.hasMenuFace()}>Yüzeyi içeri it<small>bu düz yüz</small></button>
+          <button onClick={() => { setCm3(null); threadAt(); }} disabled={!vp.current?.hasMenuFace()}>Diş aç<small>silindir yüzü: mil ya da delik</small></button><i />
+        </>}
+        <button onClick={() => { setCm3(null); addBase(cm3.id!); }} disabled={!doc.nodes.some(n => n.id === cm3.id)}>Kaide ekle<small>altına yuvarlak ya da dikdörtgen taban</small></button>
         <button onClick={() => { setCm3(null); run(sel.map(id => ({ op: 'duplicate', id }) as Command), true); }}>Çoğalt<small>Ctrl+D</small></button>
         <button onClick={() => { setCm3(null); copySel(false); }}>Kopyala<small>Ctrl+C</small></button>
         <button onClick={() => { setCm3(null); run(sel.map(id => ({ op: 'place', id, on: 'plate' }) as Command)); }} disabled={!top}>Tablaya oturt</button>
@@ -594,9 +713,9 @@ function ExportBox({ built, name, say, close }: { built: Built[]; name: string; 
     setBusy(false);
   };
   return <>
-    <div className="seg">{['3mf', 'stl', 'obj'].map(f => <button key={f} aria-pressed={fmt === f} className={fmt === f ? 'on' : ''} onClick={() => setFmt(f)}>{f.toUpperCase()}</button>)}</div>
+    <div className="seg">{['3mf', 'stl', 'obj', 'step'].map(f => <button key={f} aria-pressed={fmt === f} className={fmt === f ? 'on' : ''} onClick={() => setFmt(f)}>{f.toUpperCase()}</button>)}</div>
     {fmt === '3mf' && <label className="field"><span>Yazıcı</span><select value={pr} onChange={e => setPr(e.target.value)}>{PRINTERS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
-    <p className="hint">{fmt === '3mf' ? (pr === 'generic' ? 'Renkler ve boyalı yüzeyler dosyada; renk eşlemesini dilimleyici yapar.' : `Kurulu Bambu Studio’nun standart profili ve ${colors.size} renk dosyaya gömülür.`) : fmt === 'stl' ? `STL renk taşımaz${colors.size > 1 ? `; ${colors.size} renk için ${colors.size} hizalı dosya yazılır (boyalı yüzeyler gövdenin rengini alır).` : '.'}` : 'Renkler ve boyalı yüzeyler yanındaki MTL dosyasında.'}</p>
+    <p className="hint">{fmt === 'step' ? 'STEP: FreeCAD, Fusion ve SolidWorks açar. Yüzeyler üçgenlerden oluşur (ölçüler birebir, ama CAD yüzeyi değil).' : fmt === '3mf' ? (pr === 'generic' ? 'Renkler ve boyalı yüzeyler dosyada; renk eşlemesini dilimleyici yapar.' : `Kurulu Bambu Studio’nun standart profili ve ${colors.size} renk dosyaya gömülür.`) : fmt === 'stl' ? `STL renk taşımaz${colors.size > 1 ? `; ${colors.size} renk için ${colors.size} hizalı dosya yazılır (boyalı yüzeyler gövdenin rengini alır).` : '.'}` : 'Renkler ve boyalı yüzeyler yanındaki MTL dosyasında.'}</p>
     <button className="tb primary" disabled={busy} onClick={go}>{busy ? 'Hazırlanıyor…' : 'Kaydet'}</button>
   </>;
 }

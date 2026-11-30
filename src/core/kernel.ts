@@ -4,7 +4,9 @@ import { num, resolveParams, type Vars } from './expr';
 import { EFFECTS, SHAPES } from './shapes';
 import { find, rotM, mulV, type Bounds, type Doc, type Node } from './doc';
 import { flatten, plainPaths, svgRegions } from './svg';
-import { wrapPoint } from './cylfit';
+import { conePoint, spherePoint, wrapPoint } from './cylfit';
+import { loft as loftShape, revolve, svgPath, sweep } from './sweep';
+import { filletEdges, heightmap, lattice, parseGray, shell, threadCutter } from './solidops';
 import { balloon } from './balloon';
 import { loft } from './loft';
 import { buildSolids, profileOf } from './solids';
@@ -196,6 +198,13 @@ export class Kernel {
       const m = e > 0 ? loft(this.wasm, o, h, e, e, t('edgeStyle')) : o.extrude(h); o.delete(); return [{ color, m }];
     }
     if (n.type === 'mesh') return this.meshSolids(n, t('asset'));
+    // uzman şekilleri: profil / yol SVG'den
+    const csOf = (svg: string) => { const rs = svgRegions(this.wasm, svg, 0); if (rs.length === 1) return rs[0].cs; const u = CrossSection.union(rs.map(r => r.cs)); rs.forEach(r => r.cs.delete()); return u; };
+    if (n.type === 'revolve') { const cs = csOf(t('svg')); try { return [{ color, m: revolve(this.wasm, cs, g('angle'), g('seg')) }]; } finally { cs.delete(); } }
+    if (n.type === 'sweep') { const cs = csOf(t('svg')); try { return [{ color, m: sweep(this.wasm, cs, svgPath(t('path'))) }]; } finally { cs.delete(); } }
+    if (n.type === 'loft') { const a = csOf(t('svg')), b = csOf(t('svg2')); try { return [{ color, m: loftShape(this.wasm, a, b, g('h'), g('twist')) }]; } finally { a.delete(); b.delete(); } }
+    if (n.type === 'heightmap') { const raw = this.assets[t('asset')]; if (!raw) throw new Error('Resim seçilmedi'); const q = parseGray(raw); return [{ color, m: heightmap(this.wasm, q.w, q.h, q.v, g('w'), Math.min(g('tmin'), g('tmax')), Math.max(g('tmin'), g('tmax')), t('mode') !== 'relief', g('frame')) }]; }
+    if (n.type === 'threadCut') return [{ color, m: threadCutter(this.wasm, g('d'), g('pitch'), g('len'), t('mode') === 'internal', g('gap')) }];
     const args = { g, t, label: (x: string, q: number) => this.textCS(x, q) }, ms = buildSolids(this.wasm, n.type, args);
     if (ms) return ms.map(m => ({ color, m }));
     const m2 = buildSolids2(this.wasm, n.type, args);
@@ -268,6 +277,11 @@ export class Kernel {
             const H = (i: number, j: number) => G.h[Math.max(0, Math.min(G.ny - 1, j)) * G.nx + Math.max(0, Math.min(G.nx - 1, i))];
             m = warp(s.m, Math.min(G.dx, G.dy), v => { const u = Math.max(0, Math.min(G.nx - 1, (v[0] - G.x) / G.dx)), w = Math.max(0, Math.min(G.ny - 1, (v[1] - G.y) / G.dy)), i = Math.floor(u), j = Math.floor(w), a = u - i, b = w - j; v[2] += (H(i, j) * (1 - a) + H(i + 1, j) * a) * (1 - b) + (H(i, j + 1) * (1 - a) + H(i + 1, j + 1) * a) * b; }); break;
           }
+          case 'fillet': { const edges = JSON.parse(String(this.fval(e, 'edges', vars)) || '[]'); if (!edges.length) { m = s.m.translate([0, 0, 0]); break; } const r = filletEdges(this.wasm, s.m, edges, f('r'), this.fval(e, 'kind', vars) === 'chamfer' ? 'chamfer' : 'round'); m = r.m; break; }
+          case 'shell': m = shell(this.wasm, s.m, f('t'), String(this.fval(e, 'open', vars))); break;
+          case 'lattice': m = lattice(this.wasm, s.m, f('cell'), f('thick'), f('wall')); break;
+          case 'coneWrap': { const G = JSON.parse(String(this.fval(e, 'g', vars)) || 'null') as { s: number; a: number; sg: number; e: number } | null; if (!G) { m = s.m.translate([0, 0, 0]); break; } m = warp(s.m, Math.max(0.2, G.s * 0.03), v => conePoint(v, G.s, G.a, G.sg, G.e)); break; }
+          case 'sphereWrap': { const r = f('r'), em = f('e'); m = warp(s.m, Math.max(0.2, r * 0.03), v => spherePoint(v, r, em)); break; }
           case 'wrap': { const r = f('r'), em = f('e'); if (!(r > 0)) throw new Error('Sarma yarıçapı geçersiz'); m = warp(s.m, Math.max(0.2, r * 0.03), v => wrapPoint(v, r, em)); break; }
           default: throw new Error(`Bilinmeyen efekt: ${e.type}`);
         }

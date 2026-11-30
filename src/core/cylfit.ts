@@ -82,3 +82,62 @@ export function wrapPoint(v: number[], r: number, e: number) {
   const th = v[0] / r, rho = r + v[2] - e;
   v[0] = rho * Math.sin(th); v[2] = rho * Math.cos(th) - r + e;
 }
+
+export interface Cone { apex: V; axis: V; alpha: number; s0: number; s1: number; e1: V; e2: V; a0: number; arc: number; full: boolean }
+/** Koni tanıma: normallerin eksenle açısı sabit, normal düzlemleri tepe noktasından geçer. */
+export function fitCone(tris: { a: V; b: V; c: V }[]): Cone | null {
+  if (tris.length < 8) return null;
+  const ns: { n: V; w: number; m: V }[] = []; let W = 0; const mean: V = [0, 0, 0];
+  for (const { a, b, c } of tris) { const n0 = cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]), w = Math.hypot(...n0) / 2; if (w < 1e-9) continue; const n = norm(n0); ns.push({ n, w, m: [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3] }); W += w; for (let k = 0; k < 3; k++) mean[k] += w * n[k]; }
+  if (!W) return null; for (let k = 0; k < 3; k++) mean[k] /= W;
+  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const { n, w } of ns) { const d = [n[0] - mean[0], n[1] - mean[1], n[2] - mean[2]]; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[i][j] += w * d[i] * d[j] / W; }
+  const { vals, vecs } = eig3(M); if (vals[0] > 0.002 || vals[1] < 0.02) return null;
+  let axis = vecs[0], c = dot(mean, axis); if (c > 0) { axis = [-axis[0], -axis[1], -axis[2]]; c = -c; }
+  const alpha = Math.asin(Math.min(1, -c)); if (alpha < 4 * Math.PI / 180 || alpha > 80 * Math.PI / 180) return null;
+  // tepe: her normal düzlemi tepeden geçer (n · P = n · m)
+  const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], R = [0, 0, 0];
+  for (const { n, w, m } of ns) { const k = dot(n, m); for (let i = 0; i < 3; i++) { R[i] += w * n[i] * k; for (let j = 0; j < 3; j++) S[i][j] += w * n[i] * n[j]; } }
+  const apex = solve3(S, R) as V | null; if (!apex) return null;
+  const pts: V[] = []; for (const { a, b, c: cc } of tris) pts.push(a, b, cc);
+  let bad = 0; const ss: number[] = [];
+  for (const p of pts) { const d: V = [p[0] - apex[0], p[1] - apex[1], p[2] - apex[2]], s = Math.hypot(...d); if (s < 1e-6) continue; ss.push(s); if (Math.abs(Math.acos(Math.max(-1, Math.min(1, dot(d, axis) / s))) - alpha) > 0.035) bad++; }
+  if (bad > pts.length * 0.05) return null;
+  const e1 = norm(Math.abs(axis[2]) < 0.9 ? cross([0, 0, 1], axis) : cross(axis, [1, 0, 0])), e2 = cross(axis, e1);
+  const ang = pts.map(p => { const d: V = [p[0] - apex[0], p[1] - apex[1], p[2] - apex[2]]; return Math.atan2(dot(d, e2), dot(d, e1)); }).sort((p, q) => p - q);
+  let gap = ang[0] + 2 * Math.PI - ang[ang.length - 1], gi = ang.length - 1;
+  for (let i = 0; i + 1 < ang.length; i++) if (ang[i + 1] - ang[i] > gap) { gap = ang[i + 1] - ang[i]; gi = i; }
+  const full = gap < 0.35;
+  return { apex, axis, alpha, s0: Math.min(...ss), s1: Math.max(...ss), e1, e2, a0: full ? 0 : ang[(gi + 1) % ang.length], arc: full ? 2 * Math.PI : 2 * Math.PI - gap, full };
+}
+/** Koniye sarma (düğüm yerel ekseninde): X çevre, Y koni doğrultusu, Z dışa normal; sg = +1 ise tepe +Y yönünde. */
+export function conePoint(v: number[], s: number, a: number, sg: number, e: number) {
+  const ca = Math.cos(a), sa = Math.sin(a), u = v[0], w = sg * s - v[1], rho = Math.hypot(u, w), th = Math.atan2(u, sg * w) / sa, h = v[2] - e;
+  // g = -sg Y, N = Z;  A = ca g - sa N, R0 = sa g + ca N, R(θ) = cosθ R0 + sinθ X
+  const A: V = [0, -sg * ca, -sa], R0: V = [0, -sg * sa, ca], c = Math.cos(th), sn = Math.sin(th), Rt: V = [sn, c * R0[1], c * R0[2]];
+  const nt: V = [ca * Rt[0] - sa * A[0], ca * Rt[1] - sa * A[1], ca * Rt[2] - sa * A[2]];
+  for (let k = 0; k < 3; k++) v[k] = (k === 1 ? sg * s : k === 2 ? e : 0) + rho * (ca * A[k] + sa * Rt[k]) + h * nt[k];
+}
+/** Küre tanıma (en küçük kareler); normaller dışa bakmalı. */
+export function fitSphere(tris: { a: V; b: V; c: V }[]): { c: V; r: number } | null {
+  if (tris.length < 8) return null;
+  const pts: V[] = []; for (const { a, b, c } of tris) pts.push(a, b, c);
+  const A = Array.from({ length: 4 }, () => [0, 0, 0, 0]), B = [0, 0, 0, 0];
+  for (const p of pts) { const row = [p[0], p[1], p[2], 1], rhs = -(p[0] ** 2 + p[1] ** 2 + p[2] ** 2); for (let i = 0; i < 4; i++) { B[i] += row[i] * rhs; for (let j = 0; j < 4; j++) A[i][j] += row[i] * row[j]; } }
+  const x = solveN(A, B); if (!x) return null;
+  const c: V = [-x[0] / 2, -x[1] / 2, -x[2] / 2], r = Math.sqrt(Math.max(0, dot(c, c) - x[3])); if (!(r > 0.1)) return null;
+  let err = 0; for (const p of pts) err += (Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) - r) ** 2;
+  if (Math.sqrt(err / pts.length) > 0.03 * r + 0.05) return null;
+  let out = 0; for (const { a, b, c: q } of tris) { const n = cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [q[0] - a[0], q[1] - a[1], q[2] - a[2]]); out += dot(n, [a[0] - c[0], a[1] - c[1], a[2] - c[2]]); }
+  return out > 0 ? { c, r } : null;
+}
+/** Küreye sarma (düğüm yerel ekseninde): x boylam, y enlem yönünde yay boyu. */
+export function spherePoint(v: number[], r: number, e: number) {
+  const th = v[0] / r, ph = v[1] / r, rho = r + v[2] - e;
+  v[0] = rho * Math.cos(ph) * Math.sin(th); v[1] = rho * Math.sin(ph); v[2] = rho * Math.cos(ph) * Math.cos(th) - r + e;
+}
+function solveN(A: number[][], b: number[]): number[] | null {
+  const n = b.length, m = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < n; c++) { let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(m[r][c]) > Math.abs(m[p][c])) p = r; if (Math.abs(m[p][c]) < 1e-12) return null; [m[c], m[p]] = [m[p], m[c]]; for (let r = 0; r < n; r++) if (r !== c) { const f = m[r][c] / m[c][c]; for (let k = c; k <= n; k++) m[r][k] -= f * m[c][k]; } }
+  return m.map((r, i) => r[n] / r[i]);
+}

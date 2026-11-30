@@ -33,7 +33,7 @@ test('parametre değişince model değişir, geçersizi reddedilir', () => {
   expect(() => apply(a.doc, [{ op: 'update', id: 'b', params: { yok: 1 } }])).toThrow('bilinmeyen parametre');
 });
 test('her şekil su geçirmez ve pozitif hacimli', () => {
-  const { built } = make(Object.keys(SHAPES).filter(t => t !== 'mesh').map(type => ({ op: 'add', type }) as Command));
+  const { built } = make(Object.keys(SHAPES).filter(t => t !== 'mesh' && t !== 'heightmap').map(type => ({ op: 'add', type }) as Command));
   for (const b of built) { expect(b.error, b.id).toBeUndefined(); expect(b.volume).toBeGreaterThan(0); for (const p of b.parts) expect(watertight(p.indices), b.id).toBe(true); }
 }, 30000);
 test('dairesel balon yarım küredir', () => {

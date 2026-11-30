@@ -3,17 +3,18 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { triColor, type Built, type Part } from '../core/kernel';
 import { flood, triNormal } from '../core/paint';
-import { fitCylinder } from '../core/cylfit';
+import { fitCone, fitCylinder, fitSphere } from '../core/cylfit';
+import { chains as edgeChains, featureEdges } from '../core/solidops';
 
 export type Tool = 'translate' | 'rotate' | 'scale';
-export type Mode = 'edit' | 'surface' | 'paint' | 'measure';
+export type Mode = 'edit' | 'surface' | 'paint' | 'measure' | 'edges';
 interface MPoint { p: THREE.Vector3; n: THREE.Vector3 | null }
 interface Measure { a: MPoint; b: MPoint | null; el: HTMLDivElement }
 export interface Moved { id: string; pos: number[]; rot: number[]; scale: number[] }
 export interface PaintHit { id: string; pts: number[][]; n: number[]; r: number }
 /** Seçilen yüzey: düzlem tabanı (dünya), yüzey sınırı (düzlem koordinatında mm, y aşağı) ve düz olup olmadığı. */
 /** wrap: silindir yüzeyi; çizim açılmış dikdörtgende yapılır ve kaydedilince etrafına sarılır (x: yay boyu, y: eksen). */
-export interface Surface { id: string; origin: number[]; x: number[]; y: number[]; n: number[]; outline: string; flat: boolean; wrap?: { r: number; arc: number; full: boolean } }
+export interface Surface { id: string; origin: number[]; x: number[]; y: number[]; n: number[]; outline: string; flat: boolean; wrap?: { r: number; arc: number; full: boolean; kind?: 'cone' | 'sphere'; s?: number; a?: number; sg?: number; apex?: number[] } }
 const DEG = 180 / Math.PI, AX = ['x', 'y', 'z'] as const, COL = ['#e5484d', '#30a46c', '#1677ff'];
 const v3 = (a: ArrayLike<number>) => new THREE.Vector3(a[0], a[1], a[2]);
 const geoCache = new WeakMap<Part, THREE.BufferGeometry>();
@@ -299,6 +300,7 @@ export class Viewport {
     }
     if (e.button !== 0) return;
     if (this.mode === 'surface') { const h = this.hitObj(e); if (h) { this.orbit.enabled = false; if (e.shiftKey) this.togglePick(h); else this.surface(h); } return; }
+    if (this.mode === 'edges') { const i = this.edgeAt(e); if (i >= 0) { this.orbit.enabled = false; if (this.edgePicks.has(i)) this.edgePicks.delete(i); else this.edgePicks.add(i); this.drawEdges(); this.onEdges?.(this.edgePicks.size); } return; }
     if (this.mode === 'paint') {
       const h = this.hitObj(e); if (!h) return;
       this.orbit.enabled = false; this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -334,6 +336,7 @@ export class Viewport {
   private move(e: PointerEvent) {
     if (this.mode === 'measure') { this.hover3 = this.snap(e); this.dirty = true; return; }
     if (this.mode === 'surface') { this.highlight(e); return; }
+    if (this.mode === 'edges') { const i = this.edgeAt(e); if (i !== this.edgeHover) { this.edgeHover = i; this.drawEdges(); } this.renderer.domElement.style.cursor = i >= 0 ? 'pointer' : ''; return; }
     if (this.mode === 'paint') {
       const h = this.hitObj(e);
       this.cursor.visible = !!h && this.brush > 0;
@@ -401,6 +404,53 @@ export class Viewport {
     this.cb.moved(ids.map(id => { const o = this.objs.get(id)!, r = new THREE.Euler().setFromQuaternion(o.quaternion, 'ZYX'); return { id, pos: o.position.toArray(), rot: [r.x * DEG, r.y * DEG, r.z * DEG], scale: o.scale.toArray() }; }));
   }
 
+  // --- kenar seçimi (Uzman: yuvarlatma / pah) ---
+  private edgeData: { id: string; chains: { pts: [number, number, number][]; closed: boolean }[]; all: THREE.LineSegments; sel: THREE.LineSegments | null } | null = null;
+  private edgePicks = new Set<number>(); private edgeHover = -1;
+  onEdges?: (n: number) => void;
+  /** Nesnenin keskin kenarlarını göster; tıklanan zincir seçilir. */
+  startEdges(id: string, angle = 30) {
+    this.stopEdges(); const o = this.objs.get(id); if (!o) return 0;
+    const chains: { pts: [number, number, number][]; closed: boolean }[] = [];
+    for (const c of o.children) { const p = c.userData.part as Part | undefined; if (!p || p.hole) continue; chains.push(...edgeChains(featureEdges(p.positions, p.indices, angle))); }
+    const pos: number[] = []; for (const ch of chains) { const n = ch.pts.length, segs = ch.closed ? n : n - 1; for (let i = 0; i < segs; i++) pos.push(...ch.pts[i], ...ch.pts[(i + 1) % n]); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const all = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#111827', transparent: true, opacity: 0.9, depthFunc: THREE.LessEqualDepth }));
+    all.renderOrder = 5; all.raycast = () => {}; o.add(all);
+    this.edgeData = { id, chains, all, sel: null }; this.edgePicks.clear(); this.edgeHover = -1; this.dirty = true; this.onEdges?.(0);
+    return chains.length;
+  }
+  stopEdges() { const d = this.edgeData; if (!d) return; for (const l of [d.all, d.sel]) if (l) { l.removeFromParent(); l.geometry.dispose(); (l.material as THREE.Material).dispose(); } this.edgeData = null; this.edgePicks.clear(); this.dirty = true; }
+  /** Seçili kenar zincirleri (nesnenin kendi ekseninde). */
+  edgeSelection() { const d = this.edgeData; return d ? [...this.edgePicks].map(i => d.chains[i]) : []; }
+  selectAllEdges(on = true) { const d = this.edgeData; if (!d) return; this.edgePicks = on ? new Set(d.chains.map((_, i) => i)) : new Set(); this.drawEdges(); this.onEdges?.(this.edgePicks.size); }
+  private drawEdges() {
+    const d = this.edgeData; if (!d) return; const o = this.objs.get(d.id); if (!o) return;
+    if (d.sel) { d.sel.removeFromParent(); d.sel.geometry.dispose(); (d.sel.material as THREE.Material).dispose(); d.sel = null; }
+    const pos: number[] = [], col: number[] = [], add = (i: number, c: THREE.Color) => { const ch = d.chains[i], n = ch.pts.length, segs = ch.closed ? n : n - 1; for (let k = 0; k < segs; k++) { pos.push(...ch.pts[k], ...ch.pts[(k + 1) % n]); col.push(c.r, c.g, c.b, c.r, c.g, c.b); } };
+    for (const i of this.edgePicks) add(i, new THREE.Color('#ff7a00'));
+    if (this.edgeHover >= 0 && !this.edgePicks.has(this.edgeHover)) add(this.edgeHover, new THREE.Color('#ffcc00'));
+    if (pos.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); d.sel = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false, transparent: true })); d.sel.renderOrder = 6; d.sel.raycast = () => {}; o.add(d.sel); }
+    this.dirty = true;
+  }
+  /** İmlecin 8 px yakınındaki kenar zinciri. */
+  private edgeAt(e: PointerEvent | MouseEvent) {
+    const d = this.edgeData; if (!d) return -1; const o = this.objs.get(d.id); if (!o) return -1;
+    o.updateMatrixWorld(true); const r = this.renderer.domElement.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, v = new THREE.Vector3();
+    const scr = (p: [number, number, number]) => { v.set(p[0], p[1], p[2]).applyMatrix4(o.matrixWorld).project(this.camera); return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height, v.z] as const; };
+    let best = -1, bd = 8;
+    d.chains.forEach((ch, i) => { const n = ch.pts.length, segs = ch.closed ? n : n - 1; for (let k = 0; k < segs; k++) { const a = scr(ch.pts[k]), b = scr(ch.pts[(k + 1) % n]); if (a[2] > 1 || b[2] > 1) continue; const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / L)), dd = Math.hypot(a[0] + dx * t - px, a[1] + dy * t - py); if (dd < bd) { bd = dd; best = i; } } });
+    return best;
+  }
+  /** Tıklanan yüzün silindir bilgisi (iç yüzey de olur): diş açmak için. */
+  cylinderAtMenu(): { axis: number[]; center: number[]; r: number; z0: number; z1: number; inner: boolean; id: string } | null {
+    const h = this.ctxHit; if (!h || h.faceIndex == null) return null; const m = h.object as THREE.Mesh, p = m.userData.part as Part;
+    const keep = this.surfSel; this.surfSel = 'smooth'; const { tris } = this.region(p, h.faceIndex); this.surfSel = keep;
+    m.updateMatrixWorld(true); const W = (i: number) => v3(p.positions.subarray(i * 3, i * 3 + 3)).applyMatrix4(m.matrixWorld).toArray() as [number, number, number];
+    const T = tris.map(i => ({ a: W(p.indices[i * 3]), b: W(p.indices[i * 3 + 1]), c: W(p.indices[i * 3 + 2]) }));
+    const out = fitCylinder(T), inn = out ? null : fitCylinder(T.map(t => ({ a: t.a, b: t.c, c: t.b }))), c = out ?? inn; if (!c) return null;
+    return { axis: c.axis, center: c.center, r: c.r, z0: c.z0, z1: c.z1, inner: !out, id: m.userData.id };
+  }
   // --- yüzey ---
   /** Yüzey seçimi: 'smooth' keskin kenara (surfAngle) kadar bütün düzgün yüzey, 'facet' yalnız tek düz parça. */
   surfSel: 'smooth' | 'facet' = 'smooth'; surfAngle = 30;
@@ -476,7 +526,30 @@ export class Viewport {
         this.cb.surface({ id: m.userData.id, origin: origin.toArray(), x: x.toArray(), y: A.toArray(), n: R.toArray(), outline, flat: false, wrap: { r: cyl.r, arc: cyl.arc, full: cyl.full } });
         return;
       }
-      // silindir değil (küre gibi): yansıtma yalnız tıklanan yöne bakan kısımda düzgün olur
+      const T = tris.map(i => { const [a, b, c] = [0, 1, 2].map(q => W(p.indices[i * 3 + q]).toArray() as [number, number, number]); return { a, b, c }; });
+      const cone = fitCone(T);
+      if (cone) { // koni: açılmış hâli halka dilimi
+        const A = v3(cone.axis), P = v3(cone.apex), E1 = v3(cone.e1), E2 = v3(cone.e2), rel = pt.clone().sub(P), ca = Math.cos(cone.alpha), sa = Math.sin(cone.alpha);
+        const th = cone.full ? Math.atan2(rel.dot(E2), rel.dot(E1)) : cone.a0 + cone.arc / 2, R = E1.clone().multiplyScalar(Math.cos(th)).addScaledVector(E2, Math.sin(th));
+        const sm = (cone.s0 + cone.s1) / 2, g = A.clone().multiplyScalar(ca).addScaledVector(R, sa).normalize(), M = P.clone().addScaledVector(g, sm), N = R.clone().multiplyScalar(ca).addScaledVector(A, -sa).normalize();
+        const up = g.z >= 0, Y = up ? g.clone() : g.clone().negate(), sg = up ? -1 : 1, X = Y.clone().cross(N).normalize(), Phi = cone.arc * sa, seg = 48, line: string[] = [];
+        const at = (rho: number, ph: number) => [rho * Math.sin(ph), -(sg * (sm - rho * Math.cos(ph)))];
+        for (const rho of [cone.s0, cone.s1]) for (let i = 0; i < seg; i++) { const a = at(rho, -Phi / 2 + Phi * i / seg), b = at(rho, -Phi / 2 + Phi * (i + 1) / seg); line.push(`M${f3(a[0])} ${f3(a[1])}L${f3(b[0])} ${f3(b[1])}`); }
+        if (!cone.full) for (const ph of [-Phi / 2, Phi / 2]) { const a = at(cone.s0, ph), b = at(cone.s1, ph); line.push(`M${f3(a[0])} ${f3(a[1])}L${f3(b[0])} ${f3(b[1])}`); }
+        this.cb.surface({ id: m.userData.id, origin: M.toArray(), x: X.toArray(), y: Y.toArray(), n: N.toArray(), outline: line.join(''), flat: false, wrap: { kind: 'cone', r: sm, arc: cone.arc, full: cone.full, s: sm, a: cone.alpha, sg, apex: cone.apex } });
+        return;
+      }
+      const sph = fitSphere(T);
+      if (sph) { // küre: enlem / boylam yay boyu
+        const C = v3(sph.c), N = pt.clone().sub(C).normalize(), up = Math.abs(N.z) > 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1), Y = up.clone().addScaledVector(N, -up.dot(N)).normalize(), X = Y.clone().cross(N).normalize(), origin = C.clone().addScaledVector(N, sph.r);
+        const key = (a: THREE.Vector3) => `${Math.round(a.x * 1e3)},${Math.round(a.y * 1e3)},${Math.round(a.z * 1e3)}`, edges = new Map<string, [THREE.Vector3, THREE.Vector3]>();
+        for (const i of tris) for (let q = 0; q < 3; q++) { const a = W(p.indices[i * 3 + q]), b = W(p.indices[i * 3 + (q + 1) % 3]), ka = key(a), kb = key(b); if (edges.has(`${kb}|${ka}`)) edges.delete(`${kb}|${ka}`); else edges.set(`${ka}|${kb}`, [a, b]); }
+        const map = (q: THREE.Vector3) => { const d = q.clone().sub(C).normalize(); return [sph.r * Math.atan2(d.dot(X), d.dot(N)), -sph.r * Math.asin(Math.max(-1, Math.min(1, d.dot(Y))))]; };
+        const outline = [...edges.values()].map(([a, b]) => { const u = map(a), w = map(b); return Math.abs(u[0] - w[0]) > sph.r * 3 ? '' : `M${f3(u[0])} ${f3(u[1])}L${f3(w[0])} ${f3(w[1])}`; }).join('') || `M${f3(-sph.r)} ${f3(-sph.r)}L${f3(sph.r)} ${f3(-sph.r)}L${f3(sph.r)} ${f3(sph.r)}L${f3(-sph.r)} ${f3(sph.r)}Z`;
+        this.cb.surface({ id: m.userData.id, origin: origin.toArray(), x: X.toArray(), y: Y.toArray(), n: N.toArray(), outline, flat: false, wrap: { kind: 'sphere', r: sph.r, arc: 0, full: false } });
+        return;
+      }
+      // ne silindir ne koni ne küre: yansıtma yalnız tıklanan yöne bakan kısımda düzgün olur
       if (this.surfSel === 'smooth') { const lim = tris.filter(i => nt(i).dot(n0) > Math.cos(75 / DEG)); if (lim.length) tris = lim; }
     }
     const n = n0;
@@ -498,7 +571,7 @@ export class Viewport {
     const O = v3(s.origin), X = v3(s.x), Y = v3(s.y), N = v3(s.n), ray = new THREE.Raycaster(), meshes = o.children.filter(c => c.userData.part && !c.userData.hole);
     return pts.map(([a, b]) => { const from = O.clone().addScaledVector(X, a).addScaledVector(Y, b).addScaledVector(N, 500); ray.set(from, N.clone().negate()); const h = ray.intersectObjects(meshes, false)[0]; return h ? h.point.clone().sub(O).dot(N) : NaN; });
   }
-  setMode(m: Mode) { if (m !== 'measure') this.clearMeasures(); if (m !== 'surface') { this.highlight(null); if (this.picks.length) this.clearPicks(); } this.mode = m; this.cursor.visible = false; this.marks.clear(); this.renderer.domElement.style.cursor = m === 'edit' ? '' : 'crosshair'; this.dirty = true; }
+  setMode(m: Mode) { if (m !== 'measure') this.clearMeasures(); if (m !== 'edges' && this.edgeData) this.stopEdges(); if (m !== 'surface') { this.highlight(null); if (this.picks.length) this.clearPicks(); } this.mode = m; this.cursor.visible = false; this.marks.clear(); this.renderer.domElement.style.cursor = m === 'edit' ? '' : 'crosshair'; this.dirty = true; }
 }
 const at = (m: THREE.Object3D, p: THREE.Vector3) => { m.position.copy(p); return m; };
 const f1 = (x: number) => (Math.round(x * 10) / 10).toString(), f3 = (x: number) => (Math.round(x * 1000) / 1000).toString();

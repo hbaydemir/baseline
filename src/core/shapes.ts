@@ -17,7 +17,7 @@ export const METRIC: Record<string, { d: number; pitch: number; af: number; nut:
 const metric = (d: string): Field => ({ ...sel('size', 'Vida ölçüsü', Object.keys(METRIC).map(k => [k, k.toUpperCase()])), def: d });
 const layout = sel('layout', 'Yerleşim', [['side', 'Yan yana (baskı için)'], ['together', 'Takılı hâli']]);
 
-export interface Shape { label: string; cat: 'basic' | 'mech' | 'hidden'; fields: Field[]; color: string; hole?: boolean; profile?: boolean }
+export interface Shape { label: string; cat: 'basic' | 'mech' | 'expert' | 'hidden'; fields: Field[]; color: string; hole?: boolean; profile?: boolean }
 const P = true;
 export const SHAPES: Record<string, Shape> = {
   box: { label: 'Kutu', cat: 'basic', color: '#4f8cff', fields: [n('w', 'Genişlik (X)', 20), n('d', 'Derinlik (Y)', 20), h(), E(n('r', 'Dikey köşe yarıçapı', 0, 0)), ...edge] },
@@ -80,6 +80,12 @@ export const SHAPES: Record<string, Shape> = {
   ballJoint: { label: 'Rotil (top mafsal)', cat: 'mech', color: '#9b5de5', fields: [n('ball', 'Top çapı', 12, 5), n('stem', 'Sap boyu', 12, 2), n('gap', 'Boşluk', 0.35, 0.1, 1.5)] },
   lBracket: { label: 'L köşebent', cat: 'mech', color: '#8e8c99', fields: [n('w', 'Genişlik', 20), n('leg', 'Kol boyu', 30), n('t', 'Kalınlık', 4), n('hole', 'Delik çapı (0 = yok)', 4.5, 0), sel('gusset', 'Destek üçgeni', [['yes', 'Var'], ['no', 'Yok']])] },
   tNut: { label: '2020 T-somun', cat: 'mech', color: '#8e8c99', fields: [metric('m5'), n('slot', 'Kanal genişliği', 6.2, 3), n('len', 'Boy', 10), n('gap', 'Boşluk', 0.2, 0, 1)] },
+  // Uzman modu: profil ve yol vektör düzenleyicide çizilir (SVG, mm)
+  revolve: { label: 'Döndürerek oluştur', cat: 'expert', color: '#00b8d4', profile: false, fields: [{ key: 'svg', label: 'Profil', kind: 'svg', def: '<svg><path d="M0 0L14 0C18 -12 8 -24 11 -40L9 -40C6 -24 16 -12 12 -2L0 -2Z"/></svg>' }, n('angle', 'Dönüş açısı (°)', 360, 1, 360), i('seg', 'Pürüzsüzlük', 96, 8, 360), { key: 'vec', label: 'Çizim', kind: 'data', def: '' }] },
+  sweep: { label: 'Yol boyunca süpür', cat: 'expert', color: '#f5a524', fields: [{ key: 'svg', label: 'Profil', kind: 'svg', def: '<svg><path d="M3 0A3 3 0 1 0 -3 0A3 3 0 1 0 3 0Z"/></svg>' }, { key: 'path', label: 'Yol', kind: 'svg', def: '<svg><path d="M-30 0C-15 -25 15 25 30 0" fill="none" stroke="#000"/></svg>' }, { key: 'vec', label: 'Profil çizimi', kind: 'data', def: '' }, { key: 'vec2', label: 'Yol çizimi', kind: 'data', def: '' }] },
+  loft: { label: 'Kesitler arası geçiş', cat: 'expert', color: '#9b5de5', fields: [{ key: 'svg', label: 'Alt kesit', kind: 'svg', def: '<svg><path d="M-15 -15H15V15H-15Z"/></svg>' }, { key: 'svg2', label: 'Üst kesit', kind: 'svg', def: '<svg><path d="M8 0A8 8 0 1 0 -8 0A8 8 0 1 0 8 0Z"/></svg>' }, h(30), n('twist', 'Burgu (°)', 0, -720, 720), { key: 'vec', label: 'Alt çizim', kind: 'data', def: '' }, { key: 'vec2', label: 'Üst çizim', kind: 'data', def: '' }] },
+  heightmap: { label: 'Resimden kabartma', cat: 'basic', color: '#ffffff', fields: [{ key: 'asset', label: 'Resim', kind: 'asset', def: '' }, sel('mode', 'Tür', [['litho', 'Litofan (ışığa tutunca görünür)'], ['relief', 'Kabartma (açık renk yüksek)']]), n('w', 'Genişlik', 80, 5, 1000), n('tmin', 'En ince (mm)', 0.8, 0.2, 50), n('tmax', 'En kalın (mm)', 3, 0.3, 100), n('frame', 'Çerçeve (mm)', 0, 0, 50)] },
+  threadCut: { label: 'Diş açma', cat: 'hidden', color: '#7c8794', hole: true, fields: [n('d', 'Diş çapı', 10, 1, 500), n('pitch', 'Diş adımı', 1.5, 0.2, 20), n('len', 'Diş boyu', 10, 0.5, 1000), sel('mode', 'Diş', [['external', 'Dış diş (mil)'], ['internal', 'İç diş (delik)']]), n('gap', 'Boşluk', 0.15, 0, 2)] },
   tolTest: { label: 'Tolerans testi', cat: 'mech', color: '#9b5de5', fields: [i('count', 'Adet', 5, 1, 10), n('from', 'İlk boşluk', 0.1, 0.02, 2), n('step', 'Artış', 0.1, 0.01, 1), n('dia', 'Pim çapı', 10, 4), n('h', 'Kalınlık', 8, 4)] },
 };
 
@@ -91,7 +97,8 @@ export const SPLIT: Field[] = [
   sel('layout', 'Görünüm', [['explode', 'Açık önizleme'], ['print', 'Baskı yerleşimi'], ['closed', 'Birleşik']]),
   { key: 'pins', label: 'Elle kilit yerleri', kind: 'data', def: '' },
 ];
-export interface Effect { label: string; hint: string; fields: Field[]; profileOnly?: boolean; hidden?: boolean }
+/** expert: yalnız Uzman modunda eklenir (temel modda görünür, düzenlemek için Uzman modu istenir); pick: kenarlar ekrandan seçilir. */
+export interface Effect { label: string; hint: string; fields: Field[]; profileOnly?: boolean; hidden?: boolean; expert?: boolean; pick?: 'edges' }
 export const EFFECTS: Record<string, Effect> = {
   balloon: { label: 'Balon', hint: 'Şekli folyo balon gibi şişirir', fields: [n('height', 'Şişkinlik (mm)', 8, 0.2, 300), n('base', 'Kenar kalınlığı (mm)', 1, 0.2, 100), i('detail', 'Detay', 90, 20, 250), sel('style', 'Biçim', [['flat', 'Altı düz (desteksiz)'], ['both', 'İki yüzü şişkin']])] },
   bevel: { label: 'Üst / alt kenar pahı', hint: 'Yükseltilmiş şeklin üst ve alt kenarını kırar', profileOnly: true, fields: [n('top', 'Üst kenar (mm)', 1, 0, 100), n('bottom', 'Alt kenar (mm)', 0, 0, 100), sel('style', 'Biçim', BEVEL)] },
@@ -104,6 +111,11 @@ export const EFFECTS: Record<string, Effect> = {
   array: { label: 'Dizi (çoğalt)', hint: 'Sıra, ızgara ya da daire etrafında kopyalar', fields: [sel('mode', 'Dizilim', [['line', 'Sıra (X)'], ['grid', 'Izgara (X × Y)'], ['circle', 'Daire']]), i('count', 'Adet (X / daire)', 4, 2, 200), i('rows', 'Satır (Y)', 2, 1, 100), n('dx', 'Aralık X (mm)', 25, -2000, 2000), n('dy', 'Aralık Y (mm)', 25, -2000, 2000), n('radius', 'Daire yarıçapı', 30, 0, 2000), sel('turn', 'Daireye dönsün', [['yes', 'Evet'], ['no', 'Hayır']])] },
   mirror: { label: 'Aynala', hint: 'Yansıtır; istersen aslı da kalır', fields: [sel('axis', 'Eksen', [['x', 'X (sol–sağ)'], ['y', 'Y (ön–arka)'], ['z', 'Z (alt–üst)']]), sel('keep', 'Aslı', [['both', 'Kalsın (simetrik çift)'], ['flip', 'Kalmasın (yalnız ayna)']])] },
   hollow: { label: 'İçini boşalt', hint: 'Et kalınlığı bırakıp içini oyar (yaklaşık)', fields: [n('t', 'Et kalınlığı (mm)', 1.6, 0.4, 50), sel('open', 'Üstü', [['closed', 'Kapalı'], ['open', 'Açık (kap gibi)']])] },
+  fillet: { label: 'Kenar yuvarlat / pah', hint: 'Seçtiğin kenarları yuvarlatır ya da pah kırar', expert: true, pick: 'edges', fields: [n('r', 'Ölçü (mm)', 1, 0.05, 200), sel('kind', 'Biçim', [['round', 'Yuvarlat'], ['chamfer', 'Pah']]), { key: 'edges', label: 'Kenarlar', kind: 'data', def: '' }] },
+  shell: { label: 'Et kalınlığı (gerçek)', hint: 'Her yerde aynı duvar kalınlığıyla içini boşaltır', expert: true, fields: [n('t', 'Duvar kalınlığı (mm)', 1.6, 0.3, 50), sel('open', 'Ağız', [['none', 'Kapalı'], ['top', 'Üstü açık'], ['bottom', 'Altı açık']])] },
+  lattice: { label: 'Gyroid kafes', hint: 'İçini hafif ve dayanıklı kafesle doldurur', expert: true, fields: [n('cell', 'Hücre boyu (mm)', 8, 2, 100), n('thick', 'Kafes kalınlığı (mm)', 0.8, 0.2, 10), n('wall', 'Dış duvar (0 = yok)', 1.2, 0, 20)] },
+  coneWrap: { label: 'Koniye sar', hint: 'Düz çizimi koni yüzeyine sarar', hidden: true, fields: [{ key: 'g', label: 'Koni', kind: 'data', def: '' }] },
+  sphereWrap: { label: 'Küreye sar', hint: 'Düz çizimi küre yüzeyine sarar', hidden: true, fields: [n('r', 'Yarıçap', 10, 0.1, 100000), n('e', 'Gömme', 0.2, 0, 1000)] },
   wrap: { label: 'Silindire sar', hint: 'Düz çizimi silindir yüzeyinin etrafına sarar', hidden: true, fields: [n('r', 'Yarıçap', 10, 0.1, 100000), n('e', 'Gömme', 0.2, 0, 1000)] },
   conform: { label: 'Yüzeye oturt', hint: 'Seçilen eğri yüzeye uydurur', hidden: true, fields: [{ key: 'grid', label: 'Yüzey', kind: 'data', def: '' }] },
 };

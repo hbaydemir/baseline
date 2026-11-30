@@ -6,3 +6,4 @@ declare module '@kninnug/constrainautor' {
 declare module 'opentype.js/dist/opentype.mjs' {
   export { parse, Font } from 'opentype.js';
 }
+declare module 'occt-import-js';

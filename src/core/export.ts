@@ -95,5 +95,47 @@ export async function exportAll(built: Built[], format: string, name: string, pr
   if (format === '3mf') return [{ name: `${name}.3mf`, data: await to3mf(built, printer, read) }];
   if (format === 'stl') return toStl(built, name);
   if (format === 'obj') return toObj(built, name);
+  if (format === 'step') return [{ name: `${name}.step`, data: new TextEncoder().encode(toStep(built, name)) }];
   throw new Error(`Bilinmeyen biçim: ${format}`);
+}
+
+/** STEP (ISO 10303-21, AP214): her gövde düzlemsel üçgen yüzlü katı (MANIFOLD_SOLID_BREP); FreeCAD / Fusion / SolidWorks açar. */
+export function toStep(built: Built[], name: string): string {
+  const L: string[] = []; let id = 0; const e = (s: string) => { L.push(`#${++id}=${s};`); return id; };
+  const f = (x: number) => { const v = Math.round(x * 1e5) / 1e5; return Number.isInteger(v) ? `${v}.` : String(v); };
+  const ctxU = e("( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )"), ang = e("( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )"), sol = e("( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() )");
+  const unc = e(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-05),#${ctxU},'distance_accuracy_value','')`);
+  const ctx = e(`( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#${unc})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#${ctxU},#${ang},#${sol})) REPRESENTATION_CONTEXT('Context3D','3D') )`);
+  const app = e("APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
+  e(`APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#${app})`);
+  const pc = e(`PRODUCT_CONTEXT('',#${app},'mechanical')`), pr = e(`PRODUCT('${name.replace(/'/g, '')}','${name.replace(/'/g, '')}','',(#${pc}))`);
+  const pdc = e(`PRODUCT_DEFINITION_CONTEXT('part definition',#${app},'design')`), pdf = e(`PRODUCT_DEFINITION_FORMATION('','',#${pr})`), pd = e(`PRODUCT_DEFINITION('design','',#${pdf},#${pdc})`);
+  const pds = e(`PRODUCT_DEFINITION_SHAPE('','',#${pd})`);
+  const o = e("CARTESIAN_POINT('',(0.,0.,0.))"), z = e("DIRECTION('',(0.,0.,1.))"), x = e("DIRECTION('',(1.,0.,0.))"), ax = e(`AXIS2_PLACEMENT_3D('',#${o},#${z},#${x})`);
+  const breps: number[] = [];
+  for (const { parts } of solids(built)) for (const p of parts) {
+    // köşe → VERTEX_POINT, kenar → EDGE_CURVE (LINE), üçgen → düzlemsel ADVANCED_FACE
+    const P = p.positions, keyOf = (i: number) => `${f(P[i * 3])},${f(P[i * 3 + 1])},${f(P[i * 3 + 2])}`, vid = new Map<string, { pt: number; v: number; c: number[] }>();
+    const V = (i: number) => { const k = keyOf(i); let r = vid.get(k); if (!r) { const c = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], pt = e(`CARTESIAN_POINT('',(${k}))`); r = { pt, v: e(`VERTEX_POINT('',#${pt})`), c }; vid.set(k, r); } return r; };
+    const edges = new Map<string, number>(), E = (a: ReturnType<typeof V>, b: ReturnType<typeof V>) => {
+      const fw = a.v < b.v, k = fw ? `${a.v}-${b.v}` : `${b.v}-${a.v}`; let ec = edges.get(k);
+      if (ec === undefined) { const [s0, s1] = fw ? [a, b] : [b, a], d = [s1.c[0] - s0.c[0], s1.c[1] - s0.c[1], s1.c[2] - s0.c[2]], l = Math.hypot(d[0], d[1], d[2]) || 1, dir = e(`DIRECTION('',(${d.map(x => f(x / l)).join(',')}))`), vec = e(`VECTOR('',#${dir},${f(l)})`), line = e(`LINE('',#${s0.pt},#${vec})`); ec = e(`EDGE_CURVE('',#${s0.v},#${s1.v},#${line},.T.)`); edges.set(k, ec); }
+      return e(`ORIENTED_EDGE('',*,*,#${ec},${fw ? '.T.' : '.F.'})`);
+    };
+    const faces: number[] = [];
+    for (let t = 0; t < p.indices.length; t += 3) {
+      const a = V(p.indices[t]), b = V(p.indices[t + 1]), c = V(p.indices[t + 2]); if (a === b || b === c || a === c) continue;
+      const u = [b.c[0] - a.c[0], b.c[1] - a.c[1], b.c[2] - a.c[2]], w = [c.c[0] - a.c[0], c.c[1] - a.c[1], c.c[2] - a.c[2]], n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], nl = Math.hypot(n[0], n[1], n[2]), ul = Math.hypot(u[0], u[1], u[2]);
+      if (nl < 1e-12 || ul < 1e-12) continue;
+      const loop = e(`EDGE_LOOP('',(#${E(a, b)},#${E(b, c)},#${E(c, a)}))`), bound = e(`FACE_OUTER_BOUND('',#${loop},.T.)`);
+      const nd = e(`DIRECTION('',(${n.map(x => f(x / nl)).join(',')}))`), rd = e(`DIRECTION('',(${u.map(x => f(x / ul)).join(',')}))`), pl = e(`PLANE('',#${e(`AXIS2_PLACEMENT_3D('',#${a.pt},#${nd},#${rd})`)})`);
+      faces.push(e(`ADVANCED_FACE('',(#${bound}),#${pl},.T.)`));
+    }
+    if (!faces.length) continue;
+    const shell = e(`CLOSED_SHELL('',(${faces.map(i => '#' + i).join(',')}))`); breps.push(e(`MANIFOLD_SOLID_BREP('',#${shell})`));
+  }
+  const rep = e(`ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${ax}${breps.map(i => ',#' + i).join('')}),#${ctx})`);
+  e(`SHAPE_DEFINITION_REPRESENTATION(#${pds},#${rep})`);
+  const head = ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('Baseline'),'2;1');", `FILE_NAME('${name.replace(/'/g, '')}.step','${new Date().toISOString().slice(0, 19)}',(''),(''),'Baseline','Baseline','');`, "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", 'ENDSEC;', 'DATA;'];
+  return [...head, ...L, 'ENDSEC;', 'END-ISO-10303-21;', ''].join(String.fromCharCode(10));
 }
